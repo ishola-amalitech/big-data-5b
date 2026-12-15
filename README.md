@@ -1,12 +1,27 @@
 # Kloud Kart Module 5B Lab
 
-This project builds and verifies a streaming pipeline for Kloud Kart shopper
-events. The requirements and grading criteria are in [lab_brief.md](./lab_brief.md).
+This lab will build and verify a streaming pipeline for Kloud Kart shopper
+events. The checkout currently contains the starter environment and feed.
+The streaming job, SQL, and measured results are pending.
+
+## Repository guide
+
+| Path | What it contains |
+| --- | --- |
+| [lab_brief.md](lab_brief.md) | Requirements, incident drills, and grading criteria |
+| [provided_resources/event_generator.py](provided_resources/event_generator.py) | Supplied shopper-event generator and usage notes |
+| [docker-compose.yml](docker-compose.yml) and [spark/Dockerfile](spark/Dockerfile) | Local services and the Spark image build |
+| [.env.example](.env.example) | Local configuration template |
+| [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
+| `jobs/` and PostgreSQL table SQL | Planned pipeline and database setup |
+| `data_findings.md`, `latency_report.md`, and `decisions/` | Planned diagnosis, measurements, and architecture decisions |
+| `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
+| Improvement beyond the brief | Planned implementation and demonstration |
 
 ## Prerequisites
 
 - Docker with Docker Compose
-- `uv`
+- `uv` and a host Python interpreter compatible with `pyproject.toml` (Python 3.9 or newer)
 - The assigned cohort identifier for the event generator
 
 ## Initial setup
@@ -22,22 +37,26 @@ events. The requirements and grading criteria are in [lab_brief.md](./lab_brief.
 2. Set up the host Python environment:
 
    ```bash
-   uv sync
+   uv sync --locked
    ```
 
    Use `uv run` for host-side Python commands. The Kafka generator dependency
    is optional; install it only if doing the queue stretch:
 
    ```bash
-   uv sync --extra kafka
+   uv sync --locked --extra kafka
    ```
 
-3. Check that the build and bind-mount paths in `docker-compose.yml` exist
-   before starting the containers. The Spark image is built from
-   `spark/Dockerfile`. The supplied generator source is
-   `provided_resources/event_generator.py`; Compose also mounts
-   `./event_generator.py` into the Spark container, so verify that path is a
-   file if you plan to run the generator inside that container.
+3. Validate the Compose configuration from the repository root:
+
+   ```bash
+   docker compose --profile kafka --profile alerts config --quiet
+   ```
+
+   The Spark image builds from `spark/Dockerfile`. Compose mounts
+   `provided_resources/event_generator.py` read-only at
+   `/opt/kloudkart/event_generator.py`. Host ports bind to loopback. The Spark
+   container reaches PostgreSQL at `db:5432` on the Compose network.
 
 ## Start the stack and feed
 
@@ -48,21 +67,27 @@ docker compose up -d --build
 docker compose ps
 ```
 
-The generator is normally run on the host. For a short development feed:
+Read the generator header before the first run. With the default landing
+directory, run a short development feed from the host:
 
 ```bash
-uv run python provided_resources/event_generator.py \
-  --cohort <assigned-cohort> \
+read -r -p 'Assigned cohort: ' COHORT
+uv run --locked python provided_resources/event_generator.py \
+  --cohort "$COHORT" \
   --out ./landing \
   --minutes 3
 ```
 
-The streaming job belongs in `jobs/` and checkpoints belong in `checkpoints/`.
-After creating the job, submit it inside the Spark container:
+If `LANDING_DIR` points to a different host directory, pass that directory
+to `--out`. If it points to the `spark_landing` named volume, run the generator
+inside the Spark container with `--out /opt/kloudkart/landing`.
+
+After the streaming job and its PostgreSQL tables are ready, submit the job
+inside the Spark container. Enter the Python filename from `jobs/`:
 
 ```bash
-docker compose exec spark spark-submit \
-  /opt/kloudkart/jobs/<your_job>.py
+read -r -p 'Job filename: ' JOB_FILE
+docker compose exec spark spark-submit "/opt/kloudkart/jobs/$JOB_FILE"
 ```
 
 For normal runs and load-test options, see the generator's header and
@@ -71,32 +96,36 @@ feed files, logs, checkpoints, and local configuration out of version control.
 
 ## Optional Kafka/Redpanda stretch
 
-Start the optional services:
+Start the broker:
 
 ```bash
-docker compose --profile kafka --profile alerts up -d
+docker compose --profile kafka up -d --wait redpanda
 docker compose exec redpanda rpk topic create shopper-events -p 3
 ```
 
-With the optional dependency installed, the generator can publish to the topic:
+With the optional dependency installed, run the generator from the host.
+Enter the published Redpanda port if you changed the default:
 
 ```bash
-uv run python provided_resources/event_generator.py \
-  --cohort <assigned-cohort> \
+read -r -p 'Assigned cohort: ' COHORT
+read -r -p 'Redpanda host port [19092]: ' BROKER_PORT
+uv run --locked --extra kafka python provided_resources/event_generator.py \
+  --cohort "$COHORT" \
   --sink kafka \
-  --bootstrap localhost:19092 \
+  --bootstrap "127.0.0.1:${BROKER_PORT:-19092}" \
   --topic shopper-events
 ```
 
-The queue stretch is optional. Its requirements and replay procedure are in
-`lab_brief.md`.
+The queue stretch requirements and replay procedure are in `lab_brief.md`.
+Start Mailpit with `docker compose --profile alerts up -d mailpit`.
 
 ## Stop and troubleshoot
 
-Stop the containers without removing database volumes or checkpoints:
+Stop the containers while preserving database volumes and checkpoints. Stop a
+host-side generator separately with Ctrl-C.
 
 ```bash
-docker compose stop
+docker compose --profile kafka --profile alerts stop
 ```
 
 If Spark fails to start with `port is already allocated` for port `4040`, its
@@ -110,7 +139,7 @@ recovery guidance in `runbook.md` once it has been written, and consult
 ## Lab evidence
 
 Use the Compose-pinned Spark limits of 2 CPUs and 4 GB for comparable
-measurements. Record actual throughput and landed-to-queryable freshness; do
-not report targets or estimates as measured results. The required reports,
-decision records, alert demonstration, recovery drills, and final memo are
-listed in `lab_brief.md`.
+measurements. Record actual throughput and landed-to-queryable freshness
+alongside the run ID, observation date, command, and tested environment. Keep
+private input files, row-level identifiers, and sensitive input fingerprints
+out of documents and version control.

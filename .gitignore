@@ -9,6 +9,9 @@
 # Raw exports and runtime evidence stay local.
 /data/
 /lake/
+/landing/
+/checkpoints/
+/logs/
 /provided_resources/data/
 /work/data/
 /work/lake/

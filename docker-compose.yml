@@ -28,7 +28,8 @@ services:
       POSTGRES_USER:     ${POSTGRES_USER:-kloudkart}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Host access is local. Containers connect to db:5432.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -76,14 +77,20 @@ services:
     # either one inside Docker instead, set it in .env to the volume name
     # (LANDING_DIR=spark_landing, CHECKPOINT_DIR=spark_checkpoints) and, for
     # the landing volume, run the generator in the container:
-    #   docker compose exec spark python3 event_generator.py     #       --cohort <your-cohort> --out /opt/kloudkart/landing
+    #   docker compose exec spark python3 /opt/kloudkart/event_generator.py \
+    #     --cohort "$COHORT" --out /opt/kloudkart/landing
     volumes:
       - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
       - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
       - ./jobs:/opt/kloudkart/jobs
-      - ./event_generator.py:/opt/kloudkart/event_generator.py:ro
+      - type: bind
+        source: ./provided_resources/event_generator.py
+        target: /opt/kloudkart/event_generator.py
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
-      - "${SPARK_UI_PORT:-4040}:4040"    # Spark UI while a job is running
+      - "127.0.0.1:${SPARK_UI_PORT:-4040}:4040"    # Spark UI while a job is running
     command: ["sleep", "infinity"]
 
   # Stretch only: a single-node Redpanda broker speaking the Kafka API.
@@ -103,7 +110,7 @@ services:
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:${REDPANDA_KAFKA_PORT:-19092}
       - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${REDPANDA_KAFKA_PORT:-19092}
     ports:
-      - "${REDPANDA_KAFKA_PORT:-19092}:${REDPANDA_KAFKA_PORT:-19092}"
+      - "127.0.0.1:${REDPANDA_KAFKA_PORT:-19092}:${REDPANDA_KAFKA_PORT:-19092}"
     volumes:
       - redpanda:/var/lib/redpanda/data
     healthcheck:
@@ -120,8 +127,8 @@ services:
     cpus: 0.5
     mem_limit: 256m
     ports:
-      - "${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
-      - "${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
 
 volumes:
   pgdata:
