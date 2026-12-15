@@ -1,0 +1,8 @@
+[project]
+name = "kloudkart-streaming-lab"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+kafka = ["kafka-python==3.0.11"]
