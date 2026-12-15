@@ -1,0 +1,24 @@
+# Local project guidance
+/AGENTS.md
+/project_roadmap.md
+
+# Local environment variables
+.env
+.venv/
+
+# Raw exports and runtime evidence stay local.
+/data/
+/lake/
+/provided_resources/data/
+/work/data/
+/work/lake/
+/work/logs/
+
+# Generated baseline output
+/work/baseline_report.csv
+/provided_resources/work/baseline_report.csv
+
+# Windows download metadata and local caches
+*:Zone.Identifier
+__pycache__/
+.ipynb_checkpoints/
