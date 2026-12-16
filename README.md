@@ -18,6 +18,7 @@ Landed-to-queryable freshness measurements are pending.
 | [jobs/sql/001_event_store.sql](jobs/sql/001_event_store.sql) and [jobs/postgres_sink.py](jobs/postgres_sink.py) | Event-store setup and retry-safe streaming writes |
 | [jobs/sql/002_scoreboard.sql](jobs/sql/002_scoreboard.sql) and [jobs/category_scoreboard.py](jobs/category_scoreboard.py) | Scoreboard schema, daily aggregation, and late-event reconciliation |
 | [jobs/publish_scoreboard_input.py](jobs/publish_scoreboard_input.py) | Durable handoff from accepted raw events to the scoreboard query |
+| [dashboard/app.py](dashboard/app.py) | Optional read-only Streamlit dashboard for the published scoreboard |
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
 | [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
 | [decisions/](decisions/) | Architecture decisions and trade-offs |
@@ -205,6 +206,29 @@ The query publishes roughly every minute when events arrive. Eligible
 arrivals can update their day until noon UTC the following day. Query
 `shopper.scoreboard_reconciliation` for accepted raw events excluded from the
 live totals. See the [late-data ADR](decisions/003-late-data.md).
+
+## Open the Streamlit dashboard
+
+With PostgreSQL running and the scoreboard schema applied, install the
+optional dashboard dependencies and start the app from the repository root.
+The app reads the same local PostgreSQL settings from `.env`.
+
+```bash
+uv sync --locked --extra dashboard
+uv run --locked --extra dashboard --env-file .env python -m streamlit run dashboard/app.py
+```
+
+Open [the local dashboard](http://127.0.0.1:8501). Select a feed generation,
+UTC reporting day, and category. The app checks for new published totals
+every 15 seconds while open and shows the recorded publication time.
+Purchases held for reconciliation appear separately. Start raw ingestion
+and the scoreboard publisher to see new events during a promotion.
+
+Run the dashboard UI checks with the optional dependencies installed:
+
+```bash
+uv run --locked --extra dashboard python -m unittest discover -s tests -p verify_dashboard.py -v
+```
 
 ## Optional Kafka/Redpanda stretch
 

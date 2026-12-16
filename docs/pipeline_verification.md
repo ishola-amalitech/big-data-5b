@@ -88,6 +88,50 @@ and that a different checkpoint cannot reuse the generation.
 The cutoff comparison, live test, and replay logs are under
 `work/logs/stage3-20261216T142616Z*`.
 
-An independent Finance extract for the same day and population is still
-needed for an exact Finance comparison. Landed-to-queryable freshness will
-be measured in Milestone 4.
+## Stage 4 · End-to-end verification
+
+The final comparison matched **all 15,076 accepted event IDs** and their UTC
+day, category, and event type against the saved CSVs. All four scoreboard
+groups matched an independent SQL count using the raw events and recorded
+admission times.
+
+The supplied replay selected source files **000102–000201** in both
+rehearsals. Each produced 100 byte-identical files with new names, using
+sequences **000202–000301** and a new filename timestamp. Each replay sent
+7,743 records. After the original run and both replays, the database held
+31,125 delivery receipts. Those reconciled to 15,076 accepted events,
+15,178 valid repeats, and 871 quarantined records. Both replays added zero
+accepted events and left the scoreboard totals unchanged.
+
+The [controlled pipeline check](../tests/verify_pipeline.py) delivered
+file sequences **3, 1, and 2** in separate micro-batches while raw ingestion
+was active. PostgreSQL retained all three purchases, including one for a
+closed day. The scoreboard counted the two eligible purchases. The
+checkpoint was deliberately interrupted after PostgreSQL committed the
+scoreboard write. Restarting with that same checkpoint preserved the
+counts and the recorded publication time. The Stage 3 cutoff probe
+established the rule immediately before, at, and after noon UTC.
+
+| UTC reporting day | Raw purchases in sample | Published | Held for reconciliation |
+| --- | ---: | ---: | ---: |
+| 2026-12-15 | 1 | 0 | 1 |
+| 2026-12-16 | 433 | 433 | 0 |
+| **Sample total** | **434** | **433** | **1** |
+
+**Finance parity is unverified.** The ten-minute feed covers part of each
+reporting day and has no independent Finance extract for the same day and
+population. Landed-to-queryable freshness remains a Milestone 4 measurement.
+The controlled checks above used the Compose Spark limits of 2 CPUs and 4 GiB.
+
+Local reconciliation and fault-injection evidence is under
+`work/logs/stage4-20261216T144625Z*`. To reproduce the controlled arrivals
+and checkpoint retry after applying both SQL setup files:
+
+```bash
+docker compose exec -T spark sh -c '
+  py4j=$(find /opt/spark/python/lib -name "py4j*.zip" -print -quit)
+  export PYTHONPATH="/opt/kloudkart:/opt/spark/python:$py4j"
+  export PYSPARK_SUBMIT_ARGS="--master local[2] pyspark-shell"
+  python3 -
+' < tests/verify_pipeline.py
+```

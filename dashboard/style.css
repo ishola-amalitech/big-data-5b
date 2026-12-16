@@ -1,0 +1,106 @@
+:root {
+    color-scheme: light;
+}
+
+[data-testid="stAppViewContainer"],
+[data-testid="stHeader"] {
+    background: #f4f8f5;
+    color: #142c25;
+}
+
+[data-testid="stMainBlockContainer"] {
+    max-width: 1320px;
+    padding-top: 2.5rem;
+    padding-bottom: 2.5rem;
+}
+
+.scoreboard-header {
+    border: 1px solid #246652;
+    border-radius: 18px;
+    padding: clamp(1.4rem, 4vw, 2.7rem);
+    background: linear-gradient(115deg, #092c24, #145944);
+    color: #f8faf9;
+}
+
+.scoreboard-brand {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    font-size: .92rem;
+    font-weight: 650;
+    letter-spacing: .02em;
+}
+
+.scoreboard-brand span {
+    display: grid;
+    place-items: center;
+    width: 1.8rem;
+    height: 1.8rem;
+    border-radius: 6px;
+    color: #092c24;
+    background: #b7ead2;
+    font-weight: 750;
+}
+
+.scoreboard-header h1 {
+    margin: .9rem 0 .3rem;
+    padding: 0;
+    color: inherit;
+    font-size: clamp(2.2rem, 6vw, 3.8rem);
+    letter-spacing: -.055em;
+    line-height: 1.03;
+}
+
+.scoreboard-header p {
+    margin: 0;
+    color: #d3e9e0;
+    font-size: 1rem;
+}
+
+[data-testid="stMetric"] {
+    background: #ffffff;
+    min-width: 0;
+}
+
+[data-testid="stMetricValue"] {
+    color: #143e31;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+    color: #142c25;
+}
+
+.scoreboard-table {
+    overflow-x: auto;
+    background: #fff;
+    border: 1px solid #e1ebe6;
+    border-radius: 9px;
+}
+
+.scoreboard-table table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .9rem;
+}
+
+.scoreboard-table th,
+.scoreboard-table td {
+    text-align: left;
+    padding: .65rem .8rem;
+    border-bottom: 1px solid #e1ebe6;
+}
+
+.scoreboard-table th {
+    color: #39564e;
+    background: #edf5f0;
+    white-space: nowrap;
+}
+
+.scoreboard-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.scoreboard-table .number {
+    font-variant-numeric: tabular-nums;
+}
