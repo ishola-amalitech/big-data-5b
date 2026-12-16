@@ -12,6 +12,7 @@ by the ingestion job. Run from the repository root.
 
 ```bash
 set -o pipefail
+mkdir -p work/logs
 docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
   python3 /opt/kloudkart/jobs/observe_freshness.py \
   --source "$SOURCE" --feed "$FEED" --interval 1 --watch --alert \
@@ -45,6 +46,28 @@ no pending files produces no freshness alert.
 Stop the observation process with Ctrl-C. The independent query checks
 visibility of accepted rows and receipts. The scoreboard publishes on
 a separate cadence.
+
+### Restart ingestion after a freshness alert
+
+Use the same feed ID, ready directory, and ingestion checkpoint as the
+stopped job. Set `READY` and `CHECKPOINT` to their container paths. Confirm
+the prior ingestion process has stopped before submitting a replacement.
+This example uses the two-second trigger from the freshness drill.
+
+```bash
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
+  --ready "$READY" --postgres-feed "$FEED" --checkpoint "$CHECKPOINT" \
+  --trigger-seconds 2 --max-files-per-trigger 32
+```
+
+Keep the existing observer running. Confirm both the **Freshness cleared**
+email and the return of normal ingestion. Check the previously overdue
+files in the observation log for a `queryable` record.
+
+The [live drill timeline](latency_report.md#live-alert-and-recovery-drill)
+records the alert, recovery, and source-to-database reconciliation for this
+procedure.
 
 The full start, stop, and incident-drill procedures will be added as the
 remaining operational milestones are verified.

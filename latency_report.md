@@ -112,6 +112,35 @@ emits one warning while an overdue backlog persists and clears after a
 successful database check shows no overdue pending file.
 
 See the [runbook](runbook.md#freshness-alert) for the command and first
-response. The Mailpit delivery check captured one warning and one clearing
-email under `mailpit-delivery-test-20261216T154514Z`. The running-feed
-interruption and recovery demonstration is the next stage.
+response. The initial Mailpit delivery check captured one warning and one
+clearing email under `mailpit-delivery-test-20261216T154514Z`.
+
+## Live alert and recovery drill
+
+Run `mailpit-drill-20261216T154832Z` used the normal `cohort_1` generator
+for 1.5 minutes. The publisher and one-second observer kept running while
+ingestion paused. Spark ran at **2 CPUs and 4 GiB** with two local workers
+and a two-second ingestion trigger. Ingestion restarted from the same
+checkpoint while the generator was still producing files.
+
+| UTC time on 2026-12-16 | Observation |
+| --- | --- |
+| 15:48:59.763 | Ingestion paused. |
+| 15:49:00.533 | The observer saw the oldest pending file land. |
+| 15:49:30.652 | Mailpit received the warning. The observer recorded a wait of 30.107 seconds and 11 pending files. |
+| 15:49:36.481 | Ingestion restarted with the same checkpoint and feed ID. |
+| 15:49:39.859 | The oldest file became queryable. The observer found no remaining overdue files. |
+| 15:49:39.863 | Mailpit received the all-clear. |
+| 15:50:18.316 | The observer saw the final new file land after the all-clear. |
+
+Mailpit contained exactly one warning and one all-clear for the drill. The
+observer cleared the incident **9.219 seconds after firing** and **3.378
+seconds after ingestion restarted**. Four files exceeded 30 seconds during
+the intentional pause. The slowest file took **39.325 seconds** to become
+queryable.
+
+The final database counts matched the independent source profile. All
+**30 files and 2,427 rows** were accounted for as **2,338 accepted events**,
+**69 quarantined rows**, and **20 repeats**. No files were pending at the end.
+The generator log, observer timestamps, Mailpit inbox snapshot, and
+reconciliation are under `work/logs/mailpit-drill-20261216T154832Z*`.
