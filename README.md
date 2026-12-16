@@ -22,7 +22,7 @@ Landed-to-queryable freshness measurements are pending.
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
 | [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
 | [decisions/](decisions/) | Architecture decisions and trade-offs |
-| `latency_report.md` | Planned freshness measurements |
+| [latency_report.md](latency_report.md) | Freshness observation method and measurement evidence |
 | `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
 | Improvement beyond the brief | Planned implementation and demonstration |
 
