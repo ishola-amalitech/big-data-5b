@@ -13,6 +13,7 @@ from time import monotonic, sleep
 import psycopg
 
 from jobs.feed_schema import BASE_HEADER, EXPERIMENT_HEADER
+from jobs.freshness_alert import FRESHNESS_LIMIT_SECONDS, FreshnessAlert, MailpitDelivery
 
 
 @dataclass(frozen=True)
@@ -45,14 +46,20 @@ def emit(kind: str, **fields: object) -> None:
     print(json.dumps({"kind": kind, **fields}), flush=True)
 
 
-def observe(source: Path, feed: str, interval: float, seconds: float) -> None:
+def observe(
+    source: Path, feed: str, interval: float, seconds: float | None, alert_enabled: bool = False,
+) -> None:
     seen: set[str] = set()
     pending: dict[str, Landing] = {}
     start = monotonic()
     emit("start", at=utc_now(), feed=feed, interval_seconds=interval, seconds=seconds)
-    with psycopg.connect(autocommit=True, connect_timeout=5) as database:
-        database.read_only = True
-        first_scan = True
+    alert = FreshnessAlert()
+    mail = MailpitDelivery()
+    mailpit_unavailable = False
+    database = None
+    database_unavailable = False
+    first_scan = True
+    try:
         while True:
             for path in sorted(source.glob("events_*.csv")):
                 if path.name in seen or path.with_name(f".{path.name}.partial").exists():
@@ -68,18 +75,36 @@ def observe(source: Path, feed: str, interval: float, seconds: float) -> None:
                 else:
                     emit("empty", file=path.name, observed_at=at)
 
+            visibility_checked = not pending
             if pending:
-                results = database.execute("""
-                    SELECT r.source_file, count(*),
-                           count(*) FILTER (WHERE r.outcome = 'accepted'),
-                           count(e.event_id) FILTER (WHERE r.outcome = 'accepted')
-                    FROM shopper.event_receipts AS r
-                    LEFT JOIN shopper.raw_events AS e
-                      ON (e.feed_id, e.event_id, e.source_file, e.source_line) =
-                         (r.feed_id, r.event_id, r.source_file, r.source_line)
-                    WHERE r.feed_id = %s AND r.source_file = ANY(%s)
-                    GROUP BY r.source_file
-                """, (feed, sorted(pending))).fetchall()
+                try:
+                    if database is None:
+                        database = psycopg.connect(autocommit=True, connect_timeout=5)
+                        database.read_only = True
+                    results = database.execute("""
+                        SELECT r.source_file, count(*),
+                               count(*) FILTER (WHERE r.outcome = 'accepted'),
+                               count(e.event_id) FILTER (WHERE r.outcome = 'accepted')
+                        FROM shopper.event_receipts AS r
+                        LEFT JOIN shopper.raw_events AS e
+                          ON (e.feed_id, e.event_id, e.source_file, e.source_line) =
+                             (r.feed_id, r.event_id, r.source_file, r.source_line)
+                        WHERE r.feed_id = %s AND r.source_file = ANY(%s)
+                        GROUP BY r.source_file
+                    """, (feed, sorted(pending))).fetchall()
+                except (psycopg.OperationalError, psycopg.InterfaceError):
+                    if database is not None:
+                        database.close()
+                        database = None
+                    if not database_unavailable:
+                        emit("database_unavailable", at=utc_now(), feed=feed)
+                    database_unavailable = True
+                    results = []
+                else:
+                    visibility_checked = True
+                    if database_unavailable:
+                        emit("database_recovered", at=utc_now(), feed=feed)
+                    database_unavailable = False
                 observed_at, tick = utc_now(), monotonic()
                 for file, receipts, accepted, visible in results:
                     landing = pending[file]
@@ -92,11 +117,38 @@ def observe(source: Path, feed: str, interval: float, seconds: float) -> None:
                             latency_seconds=None if landing.preexisting else round(tick - landing.tick, 3),
                         )
                         del pending[file]
+            if alert_enabled:
+                oldest = min(pending, key=lambda file: pending[file].tick, default=None)
+                wait = None if oldest is None else monotonic() - pending[oldest].tick
+                transition = alert.update(wait, visibility_checked)
+                if transition:
+                    at = utc_now()
+                    emit(
+                        transition, at=at, feed=feed, threshold_seconds=FRESHNESS_LIMIT_SECONDS,
+                        pending_files=len(pending), oldest_file=oldest,
+                        oldest_preexisting=None if oldest is None else pending[oldest].preexisting,
+                        observed_wait_seconds=None if wait is None else round(wait, 3),
+                    )
+                    mail.enqueue(transition, feed, at, len(pending), oldest, wait)
+                sent, delivered = mail.flush()
+                for subject in sent:
+                    emit("mailpit_delivered", at=utc_now(), feed=feed, subject=subject)
+                if not delivered and not mailpit_unavailable:
+                    emit("mailpit_unavailable", at=utc_now(), feed=feed)
+                mailpit_unavailable = not delivered
             first_scan = False
+            if seconds is None:
+                sleep(interval)
+                continue
             remaining = seconds - (monotonic() - start)
             if remaining <= 0:
                 break
             sleep(min(interval, remaining))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if database is not None:
+            database.close()
 
     for file, landing in sorted(pending.items()):
         emit(
@@ -104,7 +156,7 @@ def observe(source: Path, feed: str, interval: float, seconds: float) -> None:
             observed_wait_seconds=round(monotonic() - landing.tick, 3),
             preexisting=landing.preexisting,
         )
-    emit("end", at=utc_now(), files=len(seen), pending=len(pending))
+    emit("end", at=utc_now(), files=len(seen), pending=len(pending), emails_waiting=len(mail.pending))
 
 
 def main() -> None:
@@ -112,11 +164,18 @@ def main() -> None:
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--feed", required=True)
     parser.add_argument("--interval", type=float, default=1)
-    parser.add_argument("--seconds", type=float, default=60)
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--seconds", type=float)
+    duration.add_argument("--watch", action="store_true")
+    parser.add_argument("--alert", action="store_true", help="Send freshness alerts and recovery to Mailpit")
     args = parser.parse_args()
-    if not args.source.is_dir() or not 0 < args.interval <= args.seconds < float("inf"):
+    seconds = None if args.watch else (60.0 if args.seconds is None else args.seconds)
+    valid_interval = 0 < args.interval < float("inf")
+    if not args.source.is_dir() or not valid_interval or (
+        seconds is not None and not args.interval <= seconds < float("inf")
+    ):
         parser.error("Use an existing source directory and a positive interval and duration")
-    observe(args.source, args.feed, args.interval, args.seconds)
+    observe(args.source, args.feed, args.interval, seconds, alert_enabled=args.alert)
 
 
 if __name__ == "__main__":

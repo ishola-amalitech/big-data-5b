@@ -23,7 +23,8 @@ Landed-to-queryable freshness measurements are pending.
 | [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
 | [decisions/](decisions/) | Architecture decisions and trade-offs |
 | [latency_report.md](latency_report.md) | Freshness observation method and measurement evidence |
-| `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
+| [runbook.md](runbook.md) | Freshness alert and first response |
+| `postmortem.md` and Nana’s memo | Planned incident evidence and business recommendation |
 | Improvement beyond the brief | Planned implementation and demonstration |
 
 ## Prerequisites
@@ -268,9 +269,8 @@ If Spark fails to start with `port is already allocated` for port `4040`, its
 web UI port is already in use on the host. Check which process or container is
 using it, or set `SPARK_UI_PORT` in `.env` to a free host port.
 
-Do not delete or replace a Spark checkpoint for a routine restart. Follow the
-recovery guidance in `runbook.md` once it has been written, and consult
-`lab_brief.md` for the rules on checkpoint-incompatible changes.
+Preserve the Spark checkpoint for a routine restart. Consult `lab_brief.md`
+for the rules on checkpoint-incompatible changes.
 
 ## Lab evidence
 

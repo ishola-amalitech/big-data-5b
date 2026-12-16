@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from statistics import median
 
+from jobs.freshness_alert import FRESHNESS_LIMIT_SECONDS
 from jobs.profile_feed import generator_counts
 
 TERMINAL_KINDS = {"queryable", "pending", "empty"}
@@ -44,11 +45,13 @@ def summarize(observations: Path, generator_log: Path) -> dict[str, object]:
         "queryable_files": len(queryable),
         "accepted_rows": sum(entry["accepted"] for entry in queryable),
         "pending_files": len(pending),
-        "pending_over_30_seconds": sum(entry["observed_wait_seconds"] > 30 for entry in pending),
+        "pending_over_30_seconds": sum(
+            entry["observed_wait_seconds"] > FRESHNESS_LIMIT_SECONDS for entry in pending
+        ),
         "empty_files": sum(entry["kind"] == "empty" for entry in outcomes),
         "queryable_without_start_time": len(queryable) - len(latencies),
         "measured_files": len(latencies),
-        "queryable_over_30_seconds": sum(value > 30 for value in latencies),
+        "queryable_over_30_seconds": sum(value > FRESHNESS_LIMIT_SECONDS for value in latencies),
         "min_seconds": latencies[0] if latencies else None,
         "median_seconds": median(latencies) if latencies else None,
         "p95_seconds": latencies[math.ceil(0.95 * len(latencies)) - 1] if latencies else None,

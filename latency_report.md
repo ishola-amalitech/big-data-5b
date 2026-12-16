@@ -99,3 +99,19 @@ ingestion after query startup, including its first data batch. The alert
 and recovery tests will measure behavior during a deliberate interruption.
 The source files and generator, observer, PostgreSQL writer, and resource
 logs are identified by the run ID above.
+
+## Freshness alert
+
+The independent observer can run continuously with `--watch --alert`.
+It sends the warning and recovery email to the on-call operator's local
+Mailpit inbox and records both transitions in the audit log. The threshold
+matches the lab's 30-second target.
+The one-second polling cadence gives the operator an observation soon
+after a breach without requiring continuous database queries. The monitor
+emits one warning while an overdue backlog persists and clears after a
+successful database check shows no overdue pending file.
+
+See the [runbook](runbook.md#freshness-alert) for the command and first
+response. The Mailpit delivery check captured one warning and one clearing
+email under `mailpit-delivery-test-20261216T154514Z`. The running-feed
+interruption and recovery demonstration is the next stage.
