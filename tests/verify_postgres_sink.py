@@ -76,6 +76,8 @@ def main() -> None:
         # Remove only rows created by this test's unique feed identifier.
         with psycopg.connect(connect_timeout=5) as connection:
             connection.execute("DELETE FROM shopper.event_receipts WHERE feed_id = %s", (feed_id,))
+            if connection.execute("SELECT to_regclass('shopper.scoreboard_outbox') IS NOT NULL").fetchone() == (True,):
+                connection.execute("DELETE FROM shopper.scoreboard_outbox WHERE feed_id = %s", (feed_id,))
             connection.execute("DELETE FROM shopper.raw_events WHERE feed_id = %s", (feed_id,))
             connection.execute("DELETE FROM shopper.event_identity WHERE feed_id = %s", (feed_id,))
 

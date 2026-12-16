@@ -2,8 +2,8 @@
 
 This lab builds and verifies a streaming pipeline for Kloud Kart shopper
 events. The repository includes the starter environment, feed diagnosis, and
-the file-validation stage and PostgreSQL event store. The published
-scoreboard and freshness measurements are pending.
+the file-validation stage, PostgreSQL event store, and category scoreboard.
+Landed-to-queryable freshness measurements are pending.
 
 ## Repository guide
 
@@ -16,8 +16,10 @@ scoreboard and freshness measurements are pending.
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
 | [jobs/publish_feed.py](jobs/publish_feed.py) and [jobs/validate_feed.py](jobs/validate_feed.py) | Completed-file publication and streaming validation |
 | [jobs/sql/001_event_store.sql](jobs/sql/001_event_store.sql) and [jobs/postgres_sink.py](jobs/postgres_sink.py) | Event-store setup and retry-safe streaming writes |
+| [jobs/sql/002_scoreboard.sql](jobs/sql/002_scoreboard.sql) and [jobs/category_scoreboard.py](jobs/category_scoreboard.py) | Scoreboard schema, daily aggregation, and late-event reconciliation |
+| [jobs/publish_scoreboard_input.py](jobs/publish_scoreboard_input.py) | Durable handoff from accepted raw events to the scoreboard query |
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
-| [docs/pipeline_verification.md](docs/pipeline_verification.md) | Streaming validation, PostgreSQL writes, restart, and replay evidence |
+| [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
 | [decisions/](decisions/) | Architecture decisions and trade-offs |
 | `latency_report.md` | Planned freshness measurements |
 | `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
@@ -159,6 +161,50 @@ docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark python3 - \
 For normal runs and load-test options, see the generator's header and
 `lab_brief.md`. Preserve the supplied generator and source data. Keep generated
 feed files, logs, checkpoints, and local configuration out of version control.
+
+## Publish the category scoreboard
+
+Apply the scoreboard SQL after the event store SQL. It queues the existing
+accepted events and adds each new accepted event to the outbox in the same
+transaction as the raw insert.
+
+```bash
+docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < jobs/sql/002_scoreboard.sql
+```
+
+Use the same feed ID as the raw ingestion job. In one terminal, run the
+outbox publisher. It writes completed JSON pages into the private
+checkpoints mount. Keep this input directory for restarts and rebuilds.
+
+```bash
+read -r -p 'PostgreSQL feed ID: ' FEED
+score_root="/opt/kloudkart/checkpoints/$FEED-scoreboard"
+docker compose exec -T spark python3 /opt/kloudkart/jobs/publish_scoreboard_input.py \
+  --feed "$FEED" --directory "$score_root/input" --watch
+```
+
+In another terminal, start the independent daily aggregation. Use the same
+feed and generation on a normal restart. Give a new aggregation generation
+its own checkpoint and compare its rows before switching analyst queries.
+
+```bash
+read -r -p 'PostgreSQL feed ID: ' FEED
+score_root="/opt/kloudkart/checkpoints/$FEED-scoreboard"
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=2 \
+  /opt/kloudkart/jobs/category_scoreboard.py --input "$score_root/input" \
+  --feed "$FEED" --generation daily-v1 --checkpoint "$score_root/daily-v1"
+```
+
+Query `shopper.category_scoreboard` by feed and generation. Each UTC day has
+one row per active category, with views, cart additions, and purchases.
+The `scoreboard_generations` table binds each generation to its Spark
+checkpoint ID.
+The query publishes roughly every minute when events arrive. Eligible
+arrivals can update their day until noon UTC the following day. Query
+`shopper.scoreboard_reconciliation` for accepted raw events excluded from the
+live totals. See the [late-data ADR](decisions/003-late-data.md).
 
 ## Optional Kafka/Redpanda stretch
 
