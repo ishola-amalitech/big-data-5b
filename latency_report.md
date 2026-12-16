@@ -39,7 +39,7 @@ Capture the JSON lines under `work/logs/`. The output contains run metadata,
 file names, observations, and counts. Keep the input CSVs and the observations
 local.
 
-## Target verdict
+## Development probe
 
 The development run `freshness-probe-20261216T152426Z` verified the probe
 on the supplied Spark container at 2 CPUs and 4 GiB. The generator ran
@@ -52,5 +52,50 @@ A seven-second probe with ingestion inactive returned both test files as
 pending, and identified the one already present at startup. Local evidence
 is under `work/logs/freshness-probe-20261216T152426Z*`.
 
-The normal-feed run and the alert firing and clearing demonstration are
-pending. The short development run verifies the measurement method.
+## Normal-feed run
+
+Run `normal-freshness-20261216T152752Z` used the normal `cohort_1`
+generator for three minutes at its default three-second file interval.
+Spark had **2 CPUs and 4 GiB**. Ingestion used two local workers, a
+two-second continuous trigger, and up to 32 files per trigger. The
+publisher was in watch mode. The observer ran for 220 seconds at a
+one-second poll interval, starting before the feed and continuing after
+it finished. This was an ingestion-only baseline. The scoreboard has its
+own previously measured cadence.
+
+To reproduce the ingestion configuration with a separate run ID, publish
+completed files as described in the [README](README.md#validate-landed-files-in-spark),
+then start the sink with `--trigger-seconds 2 --max-files-per-trigger 32`
+and its own checkpoint. Start the observer before running the generator
+with `--cohort cohort_1 --minutes 3`. Point both the observer and the sink
+at the same feed ID.
+
+Reconcile the observations to the normal generator log:
+
+```bash
+run=normal-freshness-20261216T152752Z
+uv run --locked python -m jobs.summarize_freshness \
+  "work/logs/$run-observer.jsonl" "work/logs/$run-generator.log"
+```
+
+| Observation | Result |
+| --- | ---: |
+| Files queryable within 30 seconds | 60 of 60 |
+| Source rows with queryable receipts | 4,718 |
+| Accepted events queryable | 4,563 |
+| Files pending at observer shutdown | 0 |
+| Shortest observed time | 1.005 s |
+| Median observed time | 2.015 s |
+| 95th percentile observed time | 3.084 s |
+| Longest observed time | 8.039 s |
+
+The 95th percentile is the 57th result in the ordered list of 60
+observations. Values above show the precision of the recorded elapsed
+times. The one-second polling interval governs measurement precision.
+
+**The 30-second target was met in this normal-feed baseline.** The
+recorded margin is larger than the poll interval. This run measured
+ingestion after query startup, including its first data batch. The alert
+and recovery tests will measure behavior during a deliberate interruption.
+The source files and generator, observer, PostgreSQL writer, and resource
+logs are identified by the run ID above.

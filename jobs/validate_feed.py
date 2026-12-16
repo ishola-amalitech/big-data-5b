@@ -147,8 +147,12 @@ def main() -> None:
     sink.add_argument("--postgres-feed", help="Stable feed identifier used across retries and re-uploads")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--max-files-per-trigger", type=int, default=32)
-    parser.add_argument("--available-now", action="store_true")
+    trigger = parser.add_mutually_exclusive_group()
+    trigger.add_argument("--available-now", action="store_true")
+    trigger.add_argument("--trigger-seconds", type=int, help="Polling interval for a continuous run")
     args = parser.parse_args()
+    if args.trigger_seconds is not None and args.trigger_seconds <= 0:
+        parser.error("--trigger-seconds must be positive")
     catalogue: FeedCatalogue = json.loads((args.ready / ".catalogue.json").read_text(encoding="utf-8"))
     spark = SparkSession.builder.appName("ShopperFileValidation").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
@@ -172,6 +176,8 @@ def main() -> None:
     writer = writer.option("checkpointLocation", args.checkpoint)
     if args.available_now:
         writer = writer.trigger(availableNow=True)
+    elif args.trigger_seconds is not None:
+        writer = writer.trigger(processingTime=f"{args.trigger_seconds} seconds")
     query = writer.start()
     query.awaitTermination()
 
