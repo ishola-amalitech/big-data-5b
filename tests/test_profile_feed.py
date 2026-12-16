@@ -1,17 +1,25 @@
 import csv
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 
-from jobs.profile_feed import BASE_HEADER, EXPERIMENT_HEADER, product_catalogue, profile
+from jobs.feed_schema import BASE_HEADER, EXPERIMENT_HEADER
+from jobs.profile_feed import product_catalogue, profile
 
 
-def write_csv(path, rows):
+def write_csv(path: Path, rows: Iterable[tuple[str, ...]]) -> None:
     with path.open("w", newline="", encoding="utf-8") as stream:
         csv.writer(stream).writerows(rows)
 
 
-def purchase(key, *, timestamp="2026-12-16 10:39:00", price="12.50", currency="GHS"):
+def purchase(
+    key: int,
+    *,
+    timestamp: str = "2026-12-16 10:39:00",
+    price: str = "12.50",
+    currency: str = "GHS",
+) -> tuple[str, ...]:
     return (
         f"e-{key:013x}", timestamp, "session", "", "9001", "Phones and Accessories",
         "checkout", "1", price, currency, "android", "Accra, Greater Accra",
@@ -19,7 +27,7 @@ def purchase(key, *, timestamp="2026-12-16 10:39:00", price="12.50", currency="G
 
 
 class ProfileFeedTest(unittest.TestCase):
-    def test_matches_supplied_catalogue_boundaries(self):
+    def test_matches_supplied_catalogue_boundaries(self) -> None:
         catalogue = product_catalogue()
         self.assertEqual(len(catalogue), 26)
         self.assertEqual(catalogue["9008"], "Phones and Accessories")
@@ -27,7 +35,7 @@ class ProfileFeedTest(unittest.TestCase):
         self.assertEqual(catalogue["9026"], "Groceries")
         self.assertNotIn("9027", catalogue)
 
-    def test_reconciles_headerless_and_extended_files_without_double_counting(self):
+    def test_reconciles_headerless_and_extended_files_without_double_counting(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             base = directory / "events_000001_20261216T104000.csv"
@@ -62,7 +70,7 @@ class ProfileFeedTest(unittest.TestCase):
         self.assertEqual(result["findings"]["quoted_city_comma"], 6)
         self.assertEqual(result["findings"]["price_in_pesewas"], 1)
 
-    def test_detects_generator_log_and_file_row_mismatch(self):
+    def test_detects_generator_log_and_file_row_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             delivery = directory / "events_000001_20261216T104000.csv"

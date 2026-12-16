@@ -1,5 +1,7 @@
 """Reconcile a completed folder feed against the generator's log."""
 
+from __future__ import annotations
+
 # This host-side baseline checks the files Milestone 3 will stream. It uses
 # completed inputs and generator counts to establish expected row outcomes.
 
@@ -8,42 +10,64 @@ import csv
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import TypedDict
 
+from jobs.feed_schema import BASE_HEADER, CATEGORY_ALIASES, EVENT_TYPES, EXPERIMENT_HEADER
 from provided_resources.event_generator import CATEGORIES
 
-BASE_HEADER = (
-    "event_id", "event_time", "session_id", "customer_id", "product_id",
-    "category", "event_type", "quantity", "unit_price", "currency", "device", "city",
-)
-EXPERIMENT_HEADER = BASE_HEADER + ("ab_variant",)
+CsvRow = tuple[str, ...]
+Delivery = tuple[Path, str, int, list[CsvRow]]
+
+
+class FindingLocation(TypedDict):
+    file: str
+    data_record: int
+
+
+class FileResult(TypedDict):
+    file: str
+    rows: int
+    outcomes: dict[str, int]
+
+
+class ProfileResult(TypedDict):
+    files: int
+    source_rows: int
+    outcomes: dict[str, int]
+    quarantine_primary_reasons: dict[str, int]
+    file_layouts: dict[str, int]
+    files_with_older_minimum_than_previous: int
+    field_counts: dict[int, int]
+    event_time_formats: dict[str, int]
+    accepted_event_types: dict[str, int]
+    outcomes_by_event_type: dict[str, dict[str, int]]
+    findings: dict[str, int]
+    purchase_rows_by_finding: dict[str, int]
+    conflicting_ids: int
+    products_with_corroborated_price: int
+    first_source_location_by_finding: dict[str, FindingLocation]
+    per_file: list[FileResult]
+
+
 EVENT_ID = re.compile(r"e-[0-9a-f]{13}")
 PLAIN_PRICE = re.compile(r"[0-9]+(?:\.[0-9]{1,2})?")
 GROUPED_PRICE = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+\.\d{2}")
-EVENT_TYPES = {
-    "view": "view", "page_view": "view", "product_view": "view",
-    "add_to_cart": "add_to_cart", "cart_add": "add_to_cart", "addtocart": "add_to_cart",
-    "purchase": "purchase", "checkout": "purchase",
-}
-CATEGORY_ALIASES = {
-    "phones and accessories": "Phones and Accessories",
-    "phones & accessories": "Phones and Accessories",
-    "appliances": "Appliances", "fashion": "Fashion", "groceries": "Groceries",
-}
 
 
-def product_catalogue():
+def product_catalogue() -> dict[str, str]:
     # The supplied generator assigns keys consecutively in catalogue order.
-    products = {}
+    products: dict[str, str] = {}
     for category, names in CATEGORIES.items():
         first_key = 9001 + len(products)
         products.update({str(key): category for key in range(first_key, first_key + len(names))})
     return products
 
 
-def read_file(path):
+def read_file(path: Path) -> tuple[str, int, list[CsvRow]]:
     with path.open(newline="", encoding="utf-8") as stream:
         rows = [tuple(row) for row in csv.reader(stream, strict=True)]
     if not rows:
@@ -64,7 +88,7 @@ def read_file(path):
     return "headerless", width, rows
 
 
-def parse_time(value):
+def parse_time(value: str) -> tuple[str, datetime | None]:
     """Parse the feed's supported clocks onto a common UTC reporting day."""
     if re.fullmatch(r"[0-9]{13}", value):
         parsed = datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc)
@@ -83,7 +107,7 @@ def parse_time(value):
     return "invalid_date" if value else "missing_date", None
 
 
-def price_issue(price, currency):
+def price_issue(price: str, currency: str) -> str | None:
     """Classify the supplied unit and price text before comparing amounts."""
     if currency == "GHp":
         if price.isascii() and price.isdecimal():
@@ -102,7 +126,12 @@ def price_issue(price, currency):
     return "invalid_price"
 
 
-def inspect_row(row, landed_hint, catalogue, price_reference):
+def inspect_row(
+    row: CsvRow,
+    landed_hint: datetime,
+    catalogue: Mapping[str, str],
+    price_reference: Mapping[str, Decimal],
+) -> tuple[str | None, str, datetime | None, list[str], list[str]]:
     """Return all findings and the reasons that make a row ineligible."""
     (
         event_id, event_time_text, session, customer, product, category,
@@ -110,8 +139,8 @@ def inspect_row(row, landed_hint, catalogue, price_reference):
     ) = row
     event_type = EVENT_TYPES.get(label.casefold())
     time_format, event_time = parse_time(event_time_text)
-    issues = []
-    blocking = []
+    issues: list[str] = []
+    blocking: list[str] = []
     if not EVENT_ID.fullmatch(event_id):
         blocking.append("invalid_event_id")
     if event_time is None:
@@ -179,7 +208,7 @@ def inspect_row(row, landed_hint, catalogue, price_reference):
     return event_type, time_format, event_time, issues, blocking
 
 
-def generator_counts(log_path):
+def generator_counts(log_path: Path) -> dict[str, int]:
     """Verify the generator's per-file counts against its completed run total."""
     log = log_path.read_text()
     files = {
@@ -192,10 +221,12 @@ def generator_counts(log_path):
     return files
 
 
-def corroborate_prices(deliveries, catalogue):
+def corroborate_prices(
+    deliveries: Sequence[Delivery], catalogue: Mapping[str, str],
+) -> dict[str, Decimal]:
     """Build a fixed-price reference from plain GHS amounts that agree."""
     # Keep ambiguous formatted values out of the reference used to check them.
-    prices = defaultdict(set)
+    prices: defaultdict[str, set[Decimal]] = defaultdict(set)
     for _, layout, width, rows in deliveries:
         if layout == "unsupported_header":
             continue
@@ -208,13 +239,13 @@ def corroborate_prices(deliveries, catalogue):
     return {product: values.pop() for product, values in prices.items() if len(values) == 1}
 
 
-def profile(input_dir, log_path):
+def profile(input_dir: Path, log_path: Path) -> ProfileResult:
     """Account for every record and preserve overlapping quality findings."""
     expected = generator_counts(log_path)
     paths = sorted(input_dir.glob("events_*.csv"))
     if {path.name for path in paths} != expected.keys():
         raise ValueError("Input filenames differ from the generator log")
-    deliveries = []
+    deliveries: list[Delivery] = []
     for path in paths:
         layout, width, rows = read_file(path)
         if len(rows) != expected[path.name]:
@@ -223,24 +254,24 @@ def profile(input_dir, log_path):
 
     catalogue = product_catalogue()
     price_reference = corroborate_prices(deliveries, catalogue)
-    outcomes = Counter()
-    quarantine_reasons = Counter()
-    findings = Counter()
-    purchase_findings = Counter()
-    layouts = Counter()
-    timestamps = Counter()
-    accepted_types = Counter()
-    outcomes_by_event_type = defaultdict(Counter)
-    widths = Counter()
-    original_payload = {}
-    conflicting_ids = set()
-    finding_examples = {}
-    file_results = []
+    outcomes: Counter[str] = Counter()
+    quarantine_reasons: Counter[str] = Counter()
+    findings: Counter[str] = Counter()
+    purchase_findings: Counter[str] = Counter()
+    layouts: Counter[str] = Counter()
+    timestamps: Counter[str] = Counter()
+    accepted_types: Counter[str] = Counter()
+    outcomes_by_event_type: defaultdict[str, Counter[str]] = defaultdict(Counter)
+    widths: Counter[int] = Counter()
+    original_payload: dict[str, CsvRow] = {}
+    conflicting_ids: set[str] = set()
+    finding_examples: dict[str, FindingLocation] = {}
+    file_results: list[FileResult] = []
     previous_oldest = None
     non_monotonic_oldest_files = 0
     for path, layout, width, rows in deliveries:
         layouts[layout] += 1
-        file_outcomes = Counter()
+        file_outcomes: Counter[str] = Counter()
         # The clock embedded in the filename is a coarse proxy for arrival.
         # A later file can carry an earlier event, so keep both clocks.
         timestamp = path.stem.rsplit("_", 1)[-1]
@@ -249,7 +280,7 @@ def profile(input_dir, log_path):
         for index, row in enumerate(rows, 1):
             widths[len(row)] += 1
             event_type = None
-            issues = []
+            issues: list[str] = []
             if layout == "unsupported_header":
                 blocking = ["unsupported_header"]
             elif len(row) != width:
@@ -294,6 +325,7 @@ def profile(input_dir, log_path):
             elif "identical_payload_repeat" in issues:
                 outcome = "repeat"
             else:
+                assert event_type is not None
                 outcome = "accepted"
                 accepted_types[event_type] += 1
             outcomes[outcome] += 1
@@ -329,7 +361,7 @@ def profile(input_dir, log_path):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input_dir", type=Path)
     parser.add_argument("generator_log", type=Path)

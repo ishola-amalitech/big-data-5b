@@ -1,9 +1,9 @@
 # Kloud Kart Module 5B Lab
 
 This lab builds and verifies a streaming pipeline for Kloud Kart shopper
-events. The repository includes the starter environment, feed, and source
-data diagnosis. The streaming job, table SQL, and freshness measurements are
-pending.
+events. The repository includes the starter environment, feed diagnosis, and
+the file-validation stage of the streaming job. PostgreSQL writes, the
+scoreboard, and freshness measurements are pending.
 
 ## Repository guide
 
@@ -14,7 +14,8 @@ pending.
 | [docker-compose.yml](docker-compose.yml) and [spark/Dockerfile](spark/Dockerfile) | Local services and the Spark image build |
 | [.env.example](.env.example) | Local configuration template |
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
-| `jobs/` and PostgreSQL table SQL | Planned pipeline and database setup |
+| [jobs/publish_feed.py](jobs/publish_feed.py) and [jobs/validate_feed.py](jobs/validate_feed.py) | Completed-file publication and streaming validation |
+| PostgreSQL table SQL | Planned database setup |
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
 | `latency_report.md` and `decisions/` | Planned freshness measurements and architecture decisions |
 | `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
@@ -84,13 +85,32 @@ If `LANDING_DIR` points to a different host directory, pass that directory
 to `--out`. If it points to the `spark_landing` named volume, run the generator
 inside the Spark container with `--out /opt/kloudkart/landing`.
 
-After the streaming job and its PostgreSQL tables are ready, submit the job
-inside the Spark container. Enter the Python filename from `jobs/`:
+## Validate landed files in Spark
+
+With the default host bind mount, publish a completed sample and drain it
+through the validation stage. Set `input_dir` to the directory for one
+generator run and use a fresh ready directory for each run. Keep the ready
+directory on the same filesystem so publication can link the original file.
 
 ```bash
-read -r -p 'Job filename: ' JOB_FILE
-docker compose exec spark spark-submit "/opt/kloudkart/jobs/$JOB_FILE"
+input_dir=landing
+run_id=validation-$(date -u +%Y%m%dT%H%M%SZ)
+read -r -p 'Assigned cohort: ' COHORT
+uv run --locked python -m jobs.publish_feed \
+  "$input_dir" "landing/$run_id" --cohort "$COHORT"
+
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
+  --ready "/opt/kloudkart/landing/$run_id" \
+  --output "/opt/kloudkart/checkpoints/$run_id/output" \
+  --checkpoint "/opt/kloudkart/checkpoints/$run_id/progress" --available-now
 ```
+
+For a continuous run, start the publisher with `--watch` in its own terminal
+and submit Spark without `--available-now`. The validation output contains one
+Parquet row per source record. A null `quarantine_reason` means the row passed
+validation. The output retains the source filename, line number, and raw CSV
+record. Keep the output and checkpoints local.
 
 For normal runs and load-test options, see the generator's header and
 `lab_brief.md`. Preserve the supplied generator and source data. Keep generated
