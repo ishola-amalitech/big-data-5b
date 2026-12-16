@@ -194,23 +194,6 @@ each quarantined row one primary reason and keeps all observed findings as
 diagnostics. These are expected outcomes for the streaming implementation.
 They have been measured from the source files with the profile.
 
-### Streaming validation check
-
-On 2026-12-16, Spark Structured Streaming processed the ten-minute sample
-on the Compose container capped at 2 CPUs and 4 GiB. The validation output
-contained 15,639 rows from 200 files, each with a distinct filename and line
-number. Field validation passed 15,254 rows and quarantined 385. The nine
-validation reason counts matched the offline profile once the 50 primary
-event-ID conflicts were reserved for the database write stage.
-
-The 440 purchase rows that passed field validation include the 434 expected
-unique purchases, five valid repeats, and one conflicting payload. The
-database write stage will resolve those six rows before updating the
-scoreboard. In a separate live probe, Spark read a headerless event delivered
-after the query started and normalized `checkout` and its `GHp` amount.
-The validation and verification logs are under
-`work/logs/stage1-final-20261216T134128Z*`.
-
 ## Reproduce the profile
 
 From the repository root, use the locked host environment and the saved

@@ -102,11 +102,21 @@ def classify(records: DataFrame, products: list[CatalogueProduct]) -> DataFrame:
     missing_product = F.when(F.col("product_id").isNull(), "missing_product").otherwise(
         "unknown_product"
     )
+    valid_id = F.coalesce(F.col("event_id").rlike(r"^e-[0-9a-f]{13}$"), F.lit(False))
+    identity_is_readable = (
+        ~F.col("unsupported_header") & F.col("valid_csv")
+        & (F.col("field_count") == F.col("expected_width")) & valid_id
+    )
+    # Compare the original decoded fields before normalization. A different
+    # CSV quoting choice or the optional experiment tag does not change them.
+    base_payload = F.when(
+        identity_is_readable, F.array(*[F.coalesce(F.col(name), F.lit("")) for name in BASE_HEADER])
+    )
     reason = (
         F.when(F.col("unsupported_header"), "unsupported_header")
         .when(~F.col("valid_csv"), "invalid_csv")
         .when(F.col("field_count") != F.col("expected_width"), "wrong_field_count")
-        .when(~F.coalesce(F.col("event_id").rlike(r"^e-[0-9a-f]{13}$"), F.lit(False)), "invalid_event_id")
+        .when(~valid_id, "invalid_event_id")
         .when(event_time.isNull(), missing_date)
         .when(event_type.isNull(), "unknown_event_type")
         .when(category.isNull(), missing_product)
@@ -125,28 +135,44 @@ def classify(records: DataFrame, products: list[CatalogueProduct]) -> DataFrame:
         category.alias("category"), event_type.alias("event_type"), event_time.alias("event_time"),
         F.to_date(event_time).alias("event_day"), quantity.alias("quantity"), amount.alias("unit_price_ghs"),
         price.alias("supplied_unit_price"), F.col("currency").alias("supplied_currency"),
-        reason.alias("quarantine_reason"),
+        reason.alias("quarantine_reason"), base_payload.alias("base_payload"),
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ready", type=Path, required=True)
-    parser.add_argument("--output", required=True)
+    sink = parser.add_mutually_exclusive_group(required=True)
+    sink.add_argument("--output")
+    sink.add_argument("--postgres-feed", help="Stable feed identifier used across retries and re-uploads")
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--max-files-per-trigger", type=int, default=32)
     parser.add_argument("--available-now", action="store_true")
     args = parser.parse_args()
     catalogue: FeedCatalogue = json.loads((args.ready / ".catalogue.json").read_text(encoding="utf-8"))
     spark = SparkSession.builder.appName("ShopperFileValidation").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
-    files = spark.readStream.format("binaryFile").schema(BINARY_SCHEMA).option(
-        "pathGlobFilter", "events_*.csv"
-    ).load(str(args.ready))
+    files = (
+        spark.readStream.format("binaryFile").schema(BINARY_SCHEMA)
+        .option("pathGlobFilter", "events_*.csv")
+        .option("maxFilesPerTrigger", args.max_files_per_trigger)
+        .load(str(args.ready))
+    )
     output = classify(read_records(files), catalogue["products"])
-    writer = output.writeStream.format("parquet").option("checkpointLocation", args.checkpoint)
+    feed_id = args.postgres_feed
+    if feed_id is not None:
+        from jobs.postgres_sink import write_batch
+
+        def store_batch(batch: DataFrame, batch_id: int) -> None:
+            write_batch(batch, batch_id, feed_id)
+
+        writer = output.writeStream.foreachBatch(store_batch)
+    else:
+        writer = output.drop("base_payload").writeStream.format("parquet").option("path", args.output)
+    writer = writer.option("checkpointLocation", args.checkpoint)
     if args.available_now:
         writer = writer.trigger(availableNow=True)
-    query = writer.start(args.output)
+    query = writer.start()
     query.awaitTermination()
 
 

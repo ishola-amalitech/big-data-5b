@@ -2,8 +2,8 @@
 
 This lab builds and verifies a streaming pipeline for Kloud Kart shopper
 events. The repository includes the starter environment, feed diagnosis, and
-the file-validation stage of the streaming job. PostgreSQL writes, the
-scoreboard, and freshness measurements are pending.
+the file-validation stage and PostgreSQL event store. The published
+scoreboard and freshness measurements are pending.
 
 ## Repository guide
 
@@ -15,9 +15,11 @@ scoreboard, and freshness measurements are pending.
 | [.env.example](.env.example) | Local configuration template |
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
 | [jobs/publish_feed.py](jobs/publish_feed.py) and [jobs/validate_feed.py](jobs/validate_feed.py) | Completed-file publication and streaming validation |
-| PostgreSQL table SQL | Planned database setup |
+| [jobs/sql/001_event_store.sql](jobs/sql/001_event_store.sql) and [jobs/postgres_sink.py](jobs/postgres_sink.py) | Event-store setup and retry-safe streaming writes |
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
-| `latency_report.md` and `decisions/` | Planned freshness measurements and architecture decisions |
+| [docs/pipeline_verification.md](docs/pipeline_verification.md) | Streaming validation, PostgreSQL writes, restart, and replay evidence |
+| [decisions/](decisions/) | Architecture decisions and trade-offs |
+| `latency_report.md` | Planned freshness measurements |
 | `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
 | Improvement beyond the brief | Planned implementation and demonstration |
 
@@ -111,6 +113,48 @@ and submit Spark without `--available-now`. The validation output contains one
 Parquet row per source record. A null `quarantine_reason` means the row passed
 validation. The output retains the source filename, line number, and raw CSV
 record. Keep the output and checkpoints local.
+
+## Write events to PostgreSQL
+
+Apply the event-store SQL once the database is healthy. The command can be
+run again against the same schema.
+
+```bash
+docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < jobs/sql/001_event_store.sql
+```
+
+For a ready directory created by the publisher, submit the same validation
+query with the PostgreSQL sink. Use the `run_id` from the publisher example
+above. Keep the ready path, feed identifier, and PostgreSQL checkpoint the
+same for a restart or replay. Use a separate feed identifier and checkpoint
+for each fresh simulator run because the seed can reuse IDs.
+
+```bash
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
+  --ready "/opt/kloudkart/landing/$run_id" --postgres-feed "$run_id" \
+  --checkpoint "/opt/kloudkart/checkpoints/$run_id/postgres-progress" --available-now
+```
+
+The sink writes three tables in the `shopper` schema.
+
+- `event_identity` holds the decoded original fields used to recognize a
+  repeat or conflict within a feed.
+- `raw_events` holds one normalized row per accepted event. Purchase
+  totals use one row per event, with `event_day` derived from its UTC timestamp.
+- `event_receipts` accounts for each source file and line as accepted, repeated,
+  or quarantined. The `quarantine` view exposes the records and reasons for review.
+
+`batch_started_at` records when the database transaction began. Freshness
+verification uses an independent observation of when committed rows become
+queryable. To check rollback and duplicate handling on the live database,
+run the integration check. It uses and cleans up an isolated test feed.
+
+```bash
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark python3 - \
+  < tests/verify_postgres_sink.py
+```
 
 For normal runs and load-test options, see the generator's header and
 `lab_brief.md`. Preserve the supplied generator and source data. Keep generated
