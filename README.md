@@ -1,8 +1,9 @@
 # Kloud Kart Module 5B Lab
 
-This lab will build and verify a streaming pipeline for Kloud Kart shopper
-events. The checkout currently contains the starter environment and feed.
-The streaming job, SQL, and measured results are pending.
+This lab builds and verifies a streaming pipeline for Kloud Kart shopper
+events. The repository includes the starter environment, feed, and source
+data diagnosis. The streaming job, table SQL, and freshness measurements are
+pending.
 
 ## Repository guide
 
@@ -14,7 +15,8 @@ The streaming job, SQL, and measured results are pending.
 | [.env.example](.env.example) | Local configuration template |
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
 | `jobs/` and PostgreSQL table SQL | Planned pipeline and database setup |
-| `data_findings.md`, `latency_report.md`, and `decisions/` | Planned diagnosis, measurements, and architecture decisions |
+| [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
+| `latency_report.md` and `decisions/` | Planned freshness measurements and architecture decisions |
 | `runbook.md`, `postmortem.md`, and Nana’s memo | Planned recovery instructions, incident evidence, and business recommendation |
 | Improvement beyond the brief | Planned implementation and demonstration |
 
