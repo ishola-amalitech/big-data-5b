@@ -100,6 +100,182 @@ and recovery tests will measure behavior during a deliberate interruption.
 The source files and generator, observer, PostgreSQL writer, and resource
 logs are identified by the run ID above.
 
+## Load-test input baselines
+
+Measure input in source event rows per second. Count every CSV data row,
+including repeats and malformed rows, because each adds to the ingestion
+workload. Exclude headers. For each run, reconcile per-file counts from the
+generator log with the completed source CSVs using `generator_counts` and
+`read_file` from `jobs.profile_feed`.
+
+Use the source file modification times as write-time estimates. Order files
+by generator sequence. Divide the rows in file 2 through the last file by the
+elapsed seconds between the first and last file writes. The first file starts
+the measurement window, so its rows are excluded from the numerator. This
+measures the feed's rate while files are arriving. It is separate from the
+observer's landing-to-queryable measurement.
+
+Run the supplied generator in a fresh source directory under `landing/`.
+The normal run used the default three-second interval. Add `--flash-sale`
+for the promotion run. The flag increases rows per file while keeping the
+file interval the same.
+
+```bash
+TZ=UTC uv run --locked python provided_resources/event_generator.py \
+  --cohort cohort_1 --out "$SOURCE" --minutes 3 --interval 3
+```
+
+Both runs used Python 3.14.10. The generator used its built-in pacing in
+both cases, with the three-minute duration and three-second interval above.
+
+| Run ID | Mode | Files | Total source rows | Rows in rate window | Window (s) | Measured rows/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `normal-freshness-20261216T152752Z` | Normal | 60 | 4,718 | 4,612 | 177.128 | 26.04 |
+| `load-baseline-flash-20261216T155835Z` | Flash sale | 60 | 11,527 | 11,321 | 177.245 | 63.87 |
+
+The normal baseline reuses the source files from the earlier ingestion run
+on 2 CPUs and 4 GiB. Its independent observer timestamps give 26.00 rows/s
+over 177.384 seconds using the same 4,612 rows. The flash run measured the
+generator alone. It has no PostgreSQL latency or scoreboard observations.
+
+This three-minute flash sample produced **2.45×** the normal rate
+(`63.87 / 26.04`). The generator varies batch sizes independently in the two
+modes, so the sample ratio and the brief's planning assumption of roughly
+2× describe different things. Tripled normal traffic projects to
+**78.11 rows/s** (`3 × 26.04`, calculated before rounding). Start the paced
+load tests at requested rates of 35, 70, and 85 rows/s to step above normal,
+the observed flash sample, and projected tripled traffic. Check the achieved
+rate and freshness in each run before increasing load further.
+
+Local evidence is under `landing/<run>-source/` and
+`work/logs/<run>-generator.log` and `work/logs/<run>-input-rate.json` for each
+run ID above. The flash run's start and finish are recorded in
+`work/logs/load-baseline-flash-20261216T155835Z-timing.txt`.
+
+## Spark load staircase
+
+Each step used the same folder ingestion path as the normal freshness run.
+The Spark 4.1.3 service had **2 CPUs and 4 GiB** and ran with `local[2]`, a
+two-second trigger, and up to 32 input files per trigger. The publisher
+scanned at half-second intervals. The independent observer polled
+PostgreSQL 16.16 every second. The generator ran on host Python 3.14.10.
+The writer and observer used container Python 3.10.12. Runs used fresh
+source and ready directories, feed IDs, and checkpoints so independently
+generated event IDs could overlap safely. The scoreboard job was inactive
+during these ingestion tests.
+
+Each step requested one minute of paced `cohort_1` traffic. Wait for the
+Spark checkpoint metadata and `offsets/` directory and start the observer
+before generating any measured files. After generation, keep the jobs
+running until all files are visible or the drain window ends. Keep the
+observer running for up to 60 seconds after source verification. Stop the
+observer cleanly so it records any remaining pending files.
+
+To reproduce a step, use a fresh `FEED` identifier and `RATE` in source
+rows per second. Set those variables and run the publisher, writer,
+observer, and generator in separate terminals in the order shown.
+
+```bash
+mkdir -p "landing/$FEED-source" "landing/$FEED-ready"
+uv run --locked python -m jobs.publish_feed \
+  "landing/$FEED-source" "landing/$FEED-ready" --cohort cohort_1 --watch
+
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
+  --ready "/opt/kloudkart/landing/$FEED-ready" --postgres-feed "$FEED" \
+  --checkpoint "/opt/kloudkart/checkpoints/$FEED-ingestion" \
+  --trigger-seconds 2 --max-files-per-trigger 32
+
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  python3 /opt/kloudkart/jobs/observe_freshness.py \
+  --source "/opt/kloudkart/landing/$FEED-source" --feed "$FEED" \
+  --interval 1 --watch
+
+TZ=UTC uv run --locked python provided_resources/event_generator.py \
+  --cohort cohort_1 --out "landing/$FEED-source" --minutes 1 --rate "$RATE"
+```
+
+The achieved rate uses the same first-to-last write window as the input
+baselines. The reconciliation checks the generator footer against all CSV
+row counts and then compares each file's count to the observer's arrival
+and final outcome. Latency percentiles use only files with a queryable
+observation. Pending files are reported separately with their observed wait.
+
+The preliminary run `load-stage2-20261216T160559Z-r35` stopped after Spark
+hit a file-permission error. The harness had made the generated inputs
+readable only by the host user. The remaining runs used the lab's regular
+file permissions so the container could read the source CSVs. Their logs
+remained private on the host. The preliminary run is excluded from the
+throughput comparison.
+
+The first 680 rows/s attempt (`load-stage2-20261216T160731Z-r680`) landed
+40,822 rows across 512 files. PostgreSQL had 39,421 accepted, 1,099
+quarantined, and 302 repeat receipts. The observer missed part of the run
+while a visibility query was active for at least 87.8 seconds. The latency
+measurement is incomplete, so this attempt is excluded from the freshness
+verdict.
+
+The observer now checks each accepted receipt against the raw-event
+primary key. The revised query returned the same totals as the previous
+query on a six-file sample and completed a check across all 512 files from
+the interrupted run. A two-second statement timeout bounds each check.
+On timeout, the observer leaves files pending, logs the problem, and
+retries on its next scan. The revised observer was used from the tripled
+volume recheck onward.
+
+### Results on 2026-12-16
+
+`A` denotes run IDs prefixed with `load-stage2-20261216T160731Z`. `B`
+denotes `load-stage2-observer-20261216T161736Z`. Append the rate suffix
+shown below to locate each run. Each requested rate ran for one minute.
+The p95 is the nearest-rank 95th percentile of queryable files.
+
+| Run | Requested rows/s | Achieved rows/s | Landed files | Source rows | Median (s) | P95 (s) | Max (s) | Queryable over 30 s | Pending at stop |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A `-r35` | 35 | 34.69 | 27 | 2,139 | 2.026 | 6.047 | 8.055 | 0 | 0 |
+| A `-r70` | 70 | 69.24 | 53 | 4,225 | 2.015 | 8.134 | 9.139 | 0 | 0 |
+| A `-r85` | 85 | 85.32 | 64 | 5,127 | 2.158 | 8.042 | 9.061 | 0 | 0 |
+| A `-r170` | 170 | 169.60 | 129 | 10,214 | 2.689 | 7.425 | 9.435 | 0 | 0 |
+| A `-r340` | 340 | 339.93 | 261 | 20,418 | 3.185 | 12.716 | 15.753 | 0 | 0 |
+| B `-r85` recheck | 85 | 85.32 | 64 | 5,127 | 2.012 | 7.061 | 9.067 | 0 | 0 |
+| B `-r680` | 680 | 680.05 | 512 | 40,822 | 3.060 | 10.162 | 11.201 | 0 | 0 |
+| B `-r1360` | 1,360 | 1,359.86 | 1,021 | 81,693 | 14.837 | 19.314 | 20.450 | 0 | 0 |
+| B `-r2720` | 2,720 | 2,719.45 | 2,018 | 163,200 | 44.874 | 67.589 | 70.616 | 1,230 | 322 |
+
+- **Flash-sale and tripled workloads passed.** The 69.24 rows/s step
+  exceeded the observed flash-sale rate of 63.87 rows/s. The 85.32 rows/s
+  step exceeded the projected tripled rate of 78.11 rows/s. Every file
+  from those steps was queryable within 9.14 seconds.
+- **The highest passing burst was 1,359.86 rows/s.** All 1,021 files
+  cleared within 20.450 seconds of their own landings. At generator exit,
+  309 files were still waiting for a queryable observation. The final
+  file became visible 19.278 seconds after that exit. The run establishes
+  a passing one-minute burst with a drain period. Sustained capacity at
+  this rate remains unmeasured.
+- **The first measured miss was 2,719.45 rows/s.** The first late file
+  was confirmed while the generator was still running. At generator exit,
+  1,296 files were waiting for a queryable observation. At observer stop,
+  1,696 files and 136,924 rows were queryable. That left 322 files and
+  26,276 rows pending. Every pending file had already waited over 30
+  seconds. Together with the 1,230 late queryable files, that makes
+  **1,552 of 2,018 files** over the target. The generator reached its
+  requested rate to within 1%, so the tested ingestion path reached its
+  freshness limit before the generator reached its ceiling.
+
+The source counts reconcile to the observer's visible and pending rows
+for every completed step. The write logs account for all 136,924 queryable
+rows in the miss: 132,381 accepted, 3,631 quarantined, and 912 repeats.
+The remaining files were still pending at the end of this isolated run.
+The 30-second crossing lies between the two tested burst rates under
+these settings. These one-minute tests cover raw PostgreSQL visibility.
+They leave two-hour flash-sale behavior, concurrent scoreboard refresh,
+and the precise crossing rate unmeasured.
+
+Local evidence is under `landing/<run>-source/` and
+`work/logs/<run>-{generator.log,observer.jsonl,ingestion.log,summary.json}`.
+Each summary records exact commands, timestamps, and the end-of-feed
+backlog. The parent run's `-resources.txt` records the container limits.
+
 ## Freshness alert
 
 The independent observer can run continuously with `--watch --alert`.

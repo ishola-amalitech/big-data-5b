@@ -17,7 +17,7 @@ docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
   python3 /opt/kloudkart/jobs/observe_freshness.py \
   --source "$SOURCE" --feed "$FEED" --interval 1 --watch --alert \
   | tee -a "work/logs/$FEED-freshness.jsonl" \
-  | grep --line-buffered -E '"kind": "(freshness_alert|freshness_clear|database_unavailable|database_recovered|mailpit_unavailable|mailpit_delivered)"'
+  | grep --line-buffered -E '"kind": "(freshness_alert|freshness_clear|database_unavailable|database_query_timeout|database_recovered|mailpit_unavailable|mailpit_delivered)"'
 ```
 
 Every second during normal operation, the observer checks for completed
@@ -34,6 +34,9 @@ no pending files produces no freshness alert.
 2. If the file is ready, run `docker compose ps` and inspect the ingestion
    job output for failed or stalled batches. A `database_unavailable`
    event indicates that the observer also lost its PostgreSQL connection.
+   A `database_query_timeout` means the visibility check exceeded its
+   two-second statement limit. Check active database queries and wait events.
+   The observer keeps the files pending and retries on its next scan.
 3. Restore the publisher, database connection, or ingestion job as needed.
    Restart ingestion with its existing checkpoint and feed ID.
 4. Watch for the **Freshness cleared** email. The observer sends it after PostgreSQL

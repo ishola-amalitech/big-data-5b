@@ -57,7 +57,7 @@ def observe(
     mail = MailpitDelivery()
     mailpit_unavailable = False
     database = None
-    database_unavailable = False
+    database_issue = None
     first_scan = True
     try:
         while True:
@@ -79,32 +79,44 @@ def observe(
             if pending:
                 try:
                     if database is None:
-                        database = psycopg.connect(autocommit=True, connect_timeout=5)
+                        database = psycopg.connect(
+                            autocommit=True, connect_timeout=5,
+                            options="-c statement_timeout=2000",
+                        )
                         database.read_only = True
+                    # Look up accepted receipts by the raw-event primary key.
+                    # A join over the whole backlog can pick a plan that scans
+                    # large parts of the raw table as the pending list grows.
                     results = database.execute("""
                         SELECT r.source_file, count(*),
                                count(*) FILTER (WHERE r.outcome = 'accepted'),
-                               count(e.event_id) FILTER (WHERE r.outcome = 'accepted')
+                               count(*) FILTER (WHERE r.outcome = 'accepted' AND EXISTS (
+                                   SELECT 1 FROM shopper.raw_events AS e
+                                   WHERE (e.feed_id, e.event_id, e.source_file, e.source_line) =
+                                         (r.feed_id, r.event_id, r.source_file, r.source_line)
+                               ))
                         FROM shopper.event_receipts AS r
-                        LEFT JOIN shopper.raw_events AS e
-                          ON (e.feed_id, e.event_id, e.source_file, e.source_line) =
-                             (r.feed_id, r.event_id, r.source_file, r.source_line)
                         WHERE r.feed_id = %s AND r.source_file = ANY(%s)
                         GROUP BY r.source_file
                     """, (feed, sorted(pending))).fetchall()
+                except psycopg.errors.QueryCanceled:
+                    if database_issue != "database_query_timeout":
+                        emit("database_query_timeout", at=utc_now(), feed=feed)
+                    database_issue = "database_query_timeout"
+                    results = []
                 except (psycopg.OperationalError, psycopg.InterfaceError):
                     if database is not None:
                         database.close()
                         database = None
-                    if not database_unavailable:
+                    if database_issue != "database_unavailable":
                         emit("database_unavailable", at=utc_now(), feed=feed)
-                    database_unavailable = True
+                    database_issue = "database_unavailable"
                     results = []
                 else:
                     visibility_checked = True
-                    if database_unavailable:
+                    if database_issue is not None:
                         emit("database_recovered", at=utc_now(), feed=feed)
-                    database_unavailable = False
+                    database_issue = None
                 observed_at, tick = utc_now(), monotonic()
                 for file, receipts, accepted, visible in results:
                     landing = pending[file]
