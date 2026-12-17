@@ -48,9 +48,10 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("waiting for its first publication", app.info[0].value)
 
     def test_fashion_conversion_shows_drop_recovery_and_expired_checks(self) -> None:
-        now = datetime.now(timezone.utc)
+        now = PUBLISHED
         with (
             patch.object(scoreboard, "connect"),
+            patch.object(scoreboard, "utc_now", return_value=now),
             patch.object(scoreboard, "publications", return_value=[("fixture", "daily-v1")]),
             patch.object(scoreboard, "reporting_days", return_value=[TODAY]),
             patch.object(scoreboard, "category_totals", side_effect=self.category_totals),

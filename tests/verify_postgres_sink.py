@@ -7,22 +7,28 @@ from uuid import uuid4
 import psycopg
 from psycopg.errors import CheckViolation
 
-from jobs.postgres_sink import store_rows
+from jobs.postgres_sink import STAGE_COLUMNS, store_rows
+from tests.fixtures import purchase_payload
 
 
 def purchase(
     filename: str, line: int, event_id: str, *,
     category: str = "Fashion", quantity: int = 1, reason: str | None = None,
 ) -> tuple[object, ...]:
-    payload = [
-        event_id, "2026-12-16 12:00:00", "", "", "9015", category,
-        "purchase", str(quantity), "12.50", "GHS", "desktop", "Accra",
-    ]
-    return (
-        filename, line, ",".join(payload), event_id, payload,
-        "2026-12-16T12:00:00Z", "2026-12-16", "purchase", "9015", "Fashion",
-        quantity, "12.50", None, None, "desktop", "Accra", reason,
+    payload = purchase_payload(
+        event_id, "2026-12-16 12:00:00", category=category, quantity=quantity,
     )
+    # Supply normalized values by name, then serialize in the sink's COPY order.
+    fields = {
+        "source_file": filename, "source_line": line, "raw_record": ",".join(payload),
+        "event_id": event_id, "base_payload": payload, "event_time": "2026-12-16T12:00:00Z",
+        "event_day": "2026-12-16", "event_type": "purchase", "product_id": "9015",
+        "category": "Fashion", "quantity": quantity, "unit_price_ghs": "12.50",
+        "session_id": None, "customer_id": None, "device": "desktop", "city": "Accra",
+        "quarantine_reason": reason,
+    }
+    assert fields.keys() == set(STAGE_COLUMNS)
+    return tuple(fields[column] for column in STAGE_COLUMNS)
 
 
 def counts(feed_id: str) -> tuple[int, ...]:

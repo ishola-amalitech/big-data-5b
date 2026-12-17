@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +20,7 @@ from jobs.feed_schema import CatalogueProduct
 from jobs.postgres_sink import write_batch
 from jobs.publish_scoreboard_input import publish_available
 from jobs.validate_feed import BINARY_SCHEMA, classify, read_records
+from tests.fixtures import checkpoint_parent
 
 # Use one product and category for the fixture so the publication delta is
 # attributable to arrival order and retry, without another grouping variable.
@@ -28,16 +30,19 @@ PRODUCTS: list[CatalogueProduct] = [
 INJECTED_FAILURE = "stage 4 intentional failure after committing scoreboard"
 
 
-def deliver(ready: Path, sequence: int, event: int, event_time: datetime) -> None:
-    filename = f"events_{sequence:06d}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.csv"
+def deliver(ready: Path, sequence: int, event: int, event_time: datetime, label: str = "checkout") -> None:
+    filename = f"events_{sequence:06d}_{event:013x}.csv"
     temporary = ready / f".{filename}.partial"
     with temporary.open("x", newline="", encoding="utf-8") as stream:
         csv.writer(stream).writerow((
             f"e-{event:013x}", event_time.strftime("%Y-%m-%dT%H:%M:%S+00:00"),
-            "fixture-session", "", "9015", "Fashion", "checkout", 1, "12.50",
+            "fixture-session", "", "9015", "Fashion", label, 1, "12.50",
             "GHS", "desktop", "Accra",
         ))
-    temporary.rename(ready / filename)
+    try:
+        os.link(temporary, ready / filename)
+    finally:
+        temporary.unlink()
 
 
 def verify_arrivals(spark: SparkSession, root: Path, feed: str) -> Path:
@@ -62,15 +67,20 @@ def verify_arrivals(spark: SparkSession, root: Path, feed: str) -> Path:
         raw_query.processAllAvailable()
         deliver(ready, 2, 3, now - timedelta(days=2))
         raw_query.processAllAvailable()
+        deliver(ready, 4, 4, now - timedelta(seconds=5), label="unsupported-action")
+        raw_query.processAllAvailable()
     finally:
         raw_query.stop()
 
     with psycopg.connect(connect_timeout=5) as connection:
         rows = connection.execute("""
             SELECT outcome, count(*) FROM shopper.event_receipts
-            WHERE feed_id = %s GROUP BY outcome
+            WHERE feed_id = %s GROUP BY outcome ORDER BY outcome
         """, (feed,)).fetchall()
-        assert rows == [("accepted", 3)], rows
+        assert rows == [("accepted", 3), ("quarantined", 1)], rows
+        assert connection.execute("""
+            SELECT quarantine_reason FROM shopper.quarantine WHERE feed_id = %s
+        """, (feed,)).fetchall() == [("unknown_event_type",)]
         dispositions = connection.execute("""
             SELECT count(*) FILTER (WHERE exclusion_reason IS NULL),
                    count(*) FILTER (WHERE exclusion_reason = 'closed_reporting_day')
@@ -83,6 +93,7 @@ def verify_arrivals(spark: SparkSession, root: Path, feed: str) -> Path:
     position = publish_available(outbox, feed, 0)
     assert position > 0 and publish_available(outbox, feed, position) == position
     print("File sequences 3, 1, 2 landed in separate batches. Raw purchases: 3. Eligible: 2. Closed day: 1.", flush=True)
+    print("An unmapped event type was quarantined and excluded from the scoreboard outbox.", flush=True)
     return outbox
 
 
@@ -140,7 +151,7 @@ def main() -> None:
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     spark.conf.set("spark.sql.shuffle.partitions", "2")
     try:
-        with TemporaryDirectory(dir="/opt/kloudkart/checkpoints", prefix="pipeline-proof-") as folder:
+        with TemporaryDirectory(dir=checkpoint_parent(), prefix="pipeline-proof-") as folder:
             root = Path(folder)
             outbox = verify_arrivals(spark, root, feed)
             verify_scoreboard_retry(spark, root, feed, outbox)

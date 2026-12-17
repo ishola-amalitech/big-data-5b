@@ -107,7 +107,8 @@ accepted events and left the scoreboard totals unchanged.
 
 The [controlled pipeline check](../tests/verify_pipeline.py) delivered
 file sequences **3, 1, and 2** in separate micro-batches while raw ingestion
-was active. PostgreSQL retained all three purchases, including one for a
+was active. It also verifies that an unmapped event type is quarantined
+without reaching the scoreboard outbox. PostgreSQL retained all three purchases, including one for a
 closed day. The scoreboard counted the two eligible purchases. The
 checkpoint was deliberately interrupted after PostgreSQL committed the
 scoreboard write. Restarting with that same checkpoint preserved the
@@ -138,6 +139,11 @@ docker compose exec -T spark sh -c '
   python3 -
 ' < tests/verify_pipeline.py
 ```
+
+The pipeline and scoreboard integration checks use `CHECKPOINT_DIR` when
+set to an existing writable directory. Host runs can leave it unset to use
+the system temporary directory. Run these from the repository root with
+the Spark runtime and database connection configured.
 
 ## Fresh submission setup check
 

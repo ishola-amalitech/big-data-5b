@@ -12,19 +12,24 @@ from pyspark.sql import DataFrame, SparkSession
 
 from jobs.category_scoreboard import INPUT_SCHEMA, aggregate, publish_counts
 from jobs.publish_scoreboard_input import publish_available
+from tests.fixtures import checkpoint_parent, purchase_payload
 
 YESTERDAY = date(2026, 12, 15)
 TODAY = date(2026, 12, 16)
 
 
 def add_purchase(feed: str, sequence: int, event_time: str, admission: str) -> None:
-    """Set a controlled admission timestamp only for this disposable feed."""
+    """Seed normalized rows and admission times for the scoreboard cutoff check.
+
+    This fixture deliberately bypasses ingestion validation and is not an
+    end-to-end ingestion check. The pipeline integration covers that path.
+    """
     event_id = f"e-{sequence:013x}"
     with psycopg.connect(connect_timeout=5) as connection:
         connection.execute("""
-            INSERT INTO shopper.event_identity VALUES (%s, %s, %s)
-        """, (feed, event_id, [event_id, event_time, "", "", "9015", "Fashion",
-                             "purchase", "1", "12.50", "GHS", "desktop", "Accra"]))
+            INSERT INTO shopper.event_identity (feed_id, event_id, base_payload)
+            VALUES (%s, %s, %s)
+        """, (feed, event_id, purchase_payload(event_id, event_time)))
         connection.execute("""
             INSERT INTO shopper.raw_events (
                 feed_id, event_id, source_file, source_line, event_time, event_day, event_type,
@@ -57,7 +62,7 @@ def main() -> None:
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     spark.conf.set("spark.sql.shuffle.partitions", "2")
     try:
-        with TemporaryDirectory(dir="/opt/kloudkart/checkpoints", prefix="scoreboard-probe-") as name:
+        with TemporaryDirectory(dir=checkpoint_parent(), prefix="scoreboard-probe-") as name:
             root = Path(name)
             ready = root / "input"
             ready.mkdir()
@@ -69,7 +74,7 @@ def main() -> None:
             )
 
             def write(batch: DataFrame, batch_id: int) -> None:
-                query_id = json.loads((checkpoint / "metadata").read_text())["id"]
+                query_id = json.loads((checkpoint / "metadata").read_text(encoding="utf-8"))["id"]
                 publish_counts(batch, batch_id, feed, "probe", query_id)
 
             query = (

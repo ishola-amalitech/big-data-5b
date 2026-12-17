@@ -72,7 +72,7 @@ def render_fashion_conversion(result: scoreboard.FashionConversion | None) -> No
         if result.status == "paused":
             st.warning("Conversion check paused while data freshness is unconfirmed.")
             return
-        if datetime.now(timezone.utc) - result.checked_at > timedelta(seconds=2 * CHECK_INTERVAL_SECONDS):
+        if scoreboard.utc_now() - result.checked_at > timedelta(seconds=2 * CHECK_INTERVAL_SECONDS):
             st.warning("The Fashion conversion monitor has not updated recently.")
             return
 

@@ -15,6 +15,7 @@ landed-to-queryable freshness.
 | [.env.example](.env.example) | Local configuration template |
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
 | [jobs/publish_feed.py](jobs/publish_feed.py) and [jobs/validate_feed.py](jobs/validate_feed.py) | Completed-file publication and streaming validation |
+| [scripts/validate-feed.sh](scripts/validate-feed.sh) | Spark validation launcher for Parquet and PostgreSQL |
 | [jobs/poll_ready_feed.py](jobs/poll_ready_feed.py) | Single-process folder reader used in the ingestion benchmark |
 | [jobs/sql/001_event_store.sql](jobs/sql/001_event_store.sql) and [jobs/postgres_sink.py](jobs/postgres_sink.py) | Event-store setup and retry-safe streaming writes |
 | [jobs/sql/002_scoreboard.sql](jobs/sql/002_scoreboard.sql) and [jobs/category_scoreboard.py](jobs/category_scoreboard.py) | Scoreboard schema, daily aggregation, and late-event reconciliation |
@@ -32,7 +33,7 @@ landed-to-queryable freshness.
 ## Prerequisites
 
 - Docker with Docker Compose
-- `uv` and a host Python interpreter compatible with `pyproject.toml` (Python 3.9 or newer)
+- `uv` and Python 3.10 or newer
 - The assigned cohort identifier for the event generator
 
 ## Initial setup
@@ -51,6 +52,8 @@ landed-to-queryable freshness.
    uv sync --locked
    ```
 
+   Keep `--locked` on installs and runs to use the versions in `uv.lock`.
+   The dashboard extras pin direct dependencies by supported Python version.
    Use `uv run` for host-side Python commands. The Kafka generator dependency
    is optional; install it only if doing the queue stretch:
 
@@ -127,15 +130,11 @@ read -r -p 'Assigned cohort: ' COHORT
 uv run --locked python -m jobs.publish_feed \
   "$input_dir" "landing/$run_id" --cohort "$COHORT"
 
-docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
-  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
-  --ready "/opt/kloudkart/landing/$run_id" \
-  --output "/opt/kloudkart/checkpoints/$run_id/output" \
-  --checkpoint "/opt/kloudkart/checkpoints/$run_id/progress" --available-now
+bash scripts/validate-feed.sh parquet "$run_id"
 ```
 
 For a continuous run, start the publisher with `--watch` in its own terminal
-and submit Spark without `--available-now`. The validation output contains one
+and pass `--watch` to the wrapper. The validation output contains one
 Parquet row per source record. A null `quarantine_reason` means the row passed
 validation. The output retains the source filename, line number, and raw CSV
 record. Keep the output and checkpoints local.
@@ -157,10 +156,7 @@ same for a restart or replay. Use a separate feed identifier and checkpoint
 for each fresh simulator run because the seed can reuse IDs.
 
 ```bash
-docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
-  spark-submit --master 'local[2]' /opt/kloudkart/jobs/validate_feed.py \
-  --ready "/opt/kloudkart/landing/$run_id" --postgres-feed "$run_id" \
-  --checkpoint "/opt/kloudkart/checkpoints/$run_id/postgres-progress" --available-now
+bash scripts/validate-feed.sh postgres "$run_id"
 ```
 
 The sink writes three tables in the `shopper` schema.
@@ -257,6 +253,20 @@ Run the dashboard UI checks with the optional dependencies installed:
 uv run --locked --extra dashboard python -m unittest discover -s tests -p verify_dashboard.py -v
 ```
 
+On success, the runner reports three tests and ends with `OK`. The checks
+cover filtering, empty scoreboards, and conversion drop, pause, recovery,
+and expired status.
+
+## Local alert inbox
+
+```bash
+docker compose --profile alerts up -d --wait mailpit
+```
+
+Open [Mailpit](http://127.0.0.1:8025) for freshness and Fashion conversion
+messages. See the [freshness alert](runbook.md#freshness-alert) and
+[Fashion conversion alert](runbook.md#fashion-conversion-alert) setup.
+
 ## Optional Kafka/Redpanda stretch
 
 Start the broker:
@@ -280,7 +290,6 @@ uv run --locked --extra kafka python provided_resources/event_generator.py \
 ```
 
 The queue stretch requirements and replay procedure are in `lab_brief.md`.
-Start Mailpit with `docker compose --profile alerts up -d mailpit`.
 
 ## Stop and troubleshoot
 

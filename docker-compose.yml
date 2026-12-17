@@ -83,6 +83,7 @@ services:
       - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
       - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
       - ./jobs:/opt/kloudkart/jobs
+      - ./tests:/opt/kloudkart/tests:ro
       - type: bind
         source: ./provided_resources/event_generator.py
         target: /opt/kloudkart/event_generator.py
