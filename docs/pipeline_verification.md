@@ -87,6 +87,8 @@ and that a different checkpoint cannot reuse the generation.
 
 The cutoff comparison, live test, and replay logs are under
 `work/logs/stage3-20261216T142616Z*`.
+The later [continuous scoreboard measurement](../latency_report.md#continuous-scoreboard-refresh)
+covers normal generator traffic with raw ingestion running concurrently.
 
 ## Stage 4 · End-to-end verification
 

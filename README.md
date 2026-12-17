@@ -1,9 +1,9 @@
 # Kloud Kart Module 5B Lab
 
 This lab builds and verifies a streaming pipeline for Kloud Kart shopper
-events. The repository includes the starter environment, feed diagnosis, and
-the file-validation stage, PostgreSQL event store, and category scoreboard.
-Landed-to-queryable freshness measurements are pending.
+events. The repository includes the starter environment, feed diagnosis,
+file validation, PostgreSQL event store, category scoreboard, and measured
+landed-to-queryable freshness.
 
 ## Repository guide
 
@@ -24,8 +24,9 @@ Landed-to-queryable freshness measurements are pending.
 | [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
 | [decisions/](decisions/) | Four architecture decisions, including [whether Spark is justified](decisions/004-is-spark-justified.md) |
 | [latency_report.md](latency_report.md) | Freshness observation method and measurement evidence |
-| [runbook.md](runbook.md) | Freshness alert and first response |
-| `postmortem.md` and Nana’s memo | Planned incident evidence and business recommendation |
+| [runbook.md](runbook.md) | Start, stop, health checks, alert response, and incident recovery |
+| [postmortem.md](postmortem.md) | Mid-batch interruption timeline, impact, recovery, and follow-up |
+| Nana’s memo | Planned business recommendation |
 | Improvement beyond the brief | Planned implementation and demonstration |
 
 ## Prerequisites
@@ -204,8 +205,9 @@ Query `shopper.category_scoreboard` by feed and generation. Each UTC day has
 one row per active category, with views, cart additions, and purchases.
 The `scoreboard_generations` table binds each generation to its Spark
 checkpoint ID.
-The query publishes roughly every minute when events arrive. Eligible
-arrivals can update their day until noon UTC the following day. Query
+The live query processes all available outbox pages on each one-minute
+trigger. See the [continuous scoreboard measurement](latency_report.md#continuous-scoreboard-refresh).
+Eligible arrivals can update their day until noon UTC the following day. Query
 `shopper.scoreboard_reconciliation` for accepted raw events excluded from the
 live totals. See the [late-data ADR](decisions/003-late-data.md).
 

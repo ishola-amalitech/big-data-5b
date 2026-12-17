@@ -358,6 +358,62 @@ The `-driver.py` records the delivery schedule, per-run `-summary.json`
 files contain timings and settings, `-resources.txt` records the container
 limits, and `-parity.log` shows the database comparisons and retry check.
 
+## Continuous scoreboard refresh
+
+The incident rehearsal showed that a one-page-per-trigger limit could
+leave the scoreboard behind while PostgreSQL raw events stayed fresh.
+The live scoreboard now consumes all available outbox pages each minute.
+Finite historical rebuilds still process one page per batch. The
+outbox publisher checks admission-time eligibility before publishing each
+page. The change leaves the daily grouping, watermark, and generation
+checkpoint semantics intact.
+
+Test the ordinary continuous scoreboard command from the
+[runbook](runbook.md#start-a-feed) alongside raw ingestion and the outbox
+publisher. Use a fresh feed ID and no `--available-now`. For this test the
+normal `cohort_1` generator ran for four minutes on the default roughly
+three-second file cadence. Spark shared the supplied container limits of
+**2 CPUs and 4 GiB** between ingestion and the scoreboard. The ingestion
+trigger was two seconds and the scoreboard trigger was one minute.
+
+An independent query observed scoreboard publications in PostgreSQL.
+For each publication, the test used the Spark file-source checkpoint to
+find the highest consumed outbox sequence and compared the published
+views, cart additions, and purchases for every UTC-day/category group
+with eligible PostgreSQL events through that sequence. Publication gaps
+use timestamps recorded by the database writer. The final comparison
+waited for the ordinary live trigger to publish the last eligible events.
+
+### Results on 2026-12-17
+
+Run `scoreboard-live-20261217T102526Z` recorded four publications while
+the generator was active and one after it finished. The publication after
+the first batch followed 52.796 seconds later. The next three intervals
+were **59.792, 60.302, and 59.606 seconds**. Each publication matched the
+independent SQL totals at its outbox boundary.
+
+| Published (UTC) | Pages consumed | Newly published events | Cumulative purchases |
+| --- | ---: | ---: | ---: |
+| 10:27:08.782 | 15 | 1,370 | 33 |
+| 10:28:01.578 | 20 | 1,514 | 82 |
+| 10:29:01.370 | 20 | 1,494 | 121 |
+| 10:30:01.672 | 20 | 1,519 | 165 |
+| 10:31:01.278 | 3 | 236 | 171 |
+
+All **80 files and 6,349 source rows** reconciled to **6,133 accepted,
+180 quarantined, and 36 repeats**. The final live publication included
+every eligible event across eight UTC-day/category groups, with 5,189
+views, 773 cart additions, and 171 purchases. The longest measured wait
+from outbox admission to scoreboard publication was **60.704 seconds**.
+Raw ingestion's longest observed landing-to-queryable time was **9.053
+seconds**. The roughly one-minute scoreboard refresh target was met in
+this four-minute normal-feed run. Flash-sale and sustained-growth
+scoreboard cadence remain unmeasured.
+
+Local evidence is under `work/logs/scoreboard-live-20261217T102526Z*`.
+`-timeline.jsonl` records generator and publication times. `-summary.json`
+records each checkpoint boundary, reconciled totals, and publication gap.
+
 ## Freshness alert
 
 The independent observer can run continuously with `--watch --alert`.

@@ -27,19 +27,34 @@ WHERE saved.last_batch_id < EXCLUDED.last_batch_id
 """
 
 
-def aggregate(events: DataFrame) -> DataFrame:
+def aggregate(events: DataFrame, *, electronics_rollup: bool = False) -> DataFrame:
     # The watermark can evict a UTC-day group after the feed advances beyond
     # the day plus its grace. PostgreSQL filters closed days before this query,
     # so a late event cannot slip in during Spark's watermark update delay.
-    return (
+    key = F.col("category")
+    if electronics_rollup:
+        # Department rollups and individual categories are distinct state keys.
+        # The structured key requires a new checkpoint for this query.
+        electronics = key.isin("Appliances", "Phones and Accessories")
+        key = F.struct(
+            F.when(electronics, "Electronics").alias("department"),
+            F.when(~electronics, key).alias("category"),
+        ).alias("reporting_group")
+    grouped = (
         events.withWatermark("event_time", "12 hours")
-        .groupBy(F.window("event_time", "1 day"), "category")
+        .groupBy(F.window("event_time", "1 day"), key)
         .agg(
             F.count_if(F.col("event_type") == "view").alias("views"),
             F.count_if(F.col("event_type") == "add_to_cart").alias("cart_additions"),
             F.count_if(F.col("event_type") == "purchase").alias("purchases"),
         )
-        .select(F.to_date("window.start").alias("event_day"), "category", "views", "cart_additions", "purchases")
+    )
+    label = F.col("category")
+    if electronics_rollup:
+        label = F.coalesce("reporting_group.department", "reporting_group.category")
+    return grouped.select(
+        F.to_date("window.start").alias("event_day"), label.alias("category"),
+        "views", "cart_additions", "purchases",
     )
 
 
@@ -71,20 +86,25 @@ def main() -> None:
     parser.add_argument("--generation", required=True)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--available-now", action="store_true")
+    parser.add_argument(
+        "--electronics-rollup", action="store_true",
+        help="Group Appliances and Phones and Accessories under Electronics",
+    )
     args = parser.parse_args()
     if (args.input / ".publisher.lock").read_text(encoding="utf-8").strip() != args.feed:
         parser.error("The input directory was published for a different feed")
     spark = SparkSession.builder.appName("CategoryScoreboard").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
-    # Every input file represents a sequential page of the outbox. Processing
-    # one page per batch keeps the event-time state advance aligned with it.
-    events = (
-        spark.readStream.schema(INPUT_SCHEMA)
-        .option("mode", "FAILFAST")
-        .option("pathGlobFilter", "events_*.json")
-        .option("maxFilesPerTrigger", 1)
-        .json(str(args.input))
-    )
+    # Consume all available outbox pages at each refresh. The publisher only
+    # emits eligible events after checking the cutoffs against admission time,
+    # and Spark applies its watermark from prior batches to these pages.
+    source = spark.readStream.schema(INPUT_SCHEMA).option("mode", "FAILFAST")
+    source = source.option("pathGlobFilter", "events_*.json")
+    if args.available_now:
+        # Historical rebuilds can have many retained pages. Keep those
+        # batches bounded while letting the live query catch up each minute.
+        source = source.option("maxFilesPerTrigger", 1)
+    events = source.json(str(args.input))
 
     def store_batch(batch: DataFrame, batch_id: int) -> None:
         metadata = Path(args.checkpoint) / "metadata"
@@ -92,7 +112,8 @@ def main() -> None:
         publish_counts(batch, batch_id, args.feed, args.generation, checkpoint_id)
 
     writer = (
-        aggregate(events).writeStream.outputMode("update").foreachBatch(store_batch)
+        aggregate(events, electronics_rollup=args.electronics_rollup)
+        .writeStream.outputMode("update").foreachBatch(store_batch)
         .option("checkpointLocation", args.checkpoint)
     )
     if args.available_now:

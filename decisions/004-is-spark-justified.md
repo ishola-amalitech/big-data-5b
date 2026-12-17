@@ -88,4 +88,5 @@ representative two-hour promotion with the scoreboard active and rehearse
 restart against a retained backlog. The on-call operator should continue
 to use the 30-second visibility alert and check the ready folder and
 database receipts when it fires. The two-hour workload, concurrent
-scoreboard freshness, and the reader's capacity ceiling remain unverified.
+scoreboard freshness with the simpler reader, and that reader's capacity
+ceiling remain unverified.
