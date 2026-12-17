@@ -22,7 +22,7 @@ Landed-to-queryable freshness measurements are pending.
 | [dashboard/app.py](dashboard/app.py) | Optional read-only Streamlit dashboard for the published scoreboard |
 | [data_findings.md](data_findings.md) and [jobs/profile_feed.py](jobs/profile_feed.py) | Feed diagnosis and repeatable row reconciliation |
 | [docs/pipeline_verification.md](docs/pipeline_verification.md) | Runtime evidence for validation, PostgreSQL writes, and the scoreboard |
-| [decisions/](decisions/) | Architecture decisions and trade-offs |
+| [decisions/](decisions/) | Four architecture decisions, including [whether Spark is justified](decisions/004-is-spark-justified.md) |
 | [latency_report.md](latency_report.md) | Freshness observation method and measurement evidence |
 | [runbook.md](runbook.md) | Freshness alert and first response |
 | `postmortem.md` and Nana’s memo | Planned incident evidence and business recommendation |
