@@ -15,7 +15,9 @@ seconds, within the 30-second promise. That clock starts when a complete
 file lands. During the normal-traffic trial, category counts refreshed
 about every minute while new activity was arriving. An email warned the
 on-call operator when a delay crossed 30 seconds and confirmed when it
-cleared during a live recovery drill.
+cleared during a live recovery drill. In a controlled Fashion rehearsal,
+a separate email flagged a drop in purchases relative to cart additions
+while the feed was fresh.
 
 **Can a re-upload inflate counts?** No. Resending the same deliveries
 under new file names added zero unique shopper events and zero scoreboard

@@ -220,6 +220,55 @@ The [live drill timeline](latency_report.md#live-alert-and-recovery-drill)
 records the alert, recovery, and source-to-database reconciliation for this
 procedure.
 
+## Fashion conversion alert
+
+Apply the conversion migration after the two base migrations and before
+the sale feed starts. Re-run it to add dashboard status storage to an
+existing conversion-alert installation. If this times out waiting for a
+lock, leave the writer running and retry during setup or a quiet interval.
+
+```bash
+docker compose exec -T db sh -c \
+  'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < jobs/sql/003_conversion_alert.sql
+```
+
+Use the same `SOURCE` and `FEED` as ingestion. Run a single observer for
+that feed with both alerts enabled. Start it before the promotion so it
+can observe fresh arrivals on the same feed used for the baseline.
+
+```bash
+set -o pipefail
+(umask 077; mkdir -p work/logs)
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  python3 /opt/kloudkart/jobs/observe_freshness.py \
+  --source "$SOURCE" --feed "$FEED" --interval 1 --watch --alert --conversion-alert \
+  | (umask 077; tee -a "work/logs/$FEED-freshness.jsonl")
+```
+
+- `conversion_drop` means the threshold was met while the feed was fresh.
+  The on-call operator checks the Fashion discount at checkout first,
+  then reviews checkout errors and payment failures. Nana decides whether
+  to adjust the promotion after the checks.
+- `conversion_skipped` means the monitor could not confirm freshness or
+  the database check failed. Follow the [freshness response](#freshness-alert)
+  before interpreting sales behaviour.
+- `conversion_delivery_failed` means Mailpit did not accept the email.
+  Check the local mail catcher. The observer will recalculate the signal
+  before its next delivery attempt.
+- `conversion_status_unavailable` means the monitor could not save the
+  dashboard status. Check the alert migration and database connection.
+  Mailpit delivery is checked separately.
+- `conversion_clear` means the ratio recovered to within five percentage
+  points of the alert's original baseline. Check the new ratio and counts
+  before closing any checkout investigation.
+
+The [signal definition and live evidence](docs/fashion_conversion_alert.md)
+explain the comparison windows and sample requirements.
+Select the sale feed in Streamlit to see the monitor state and the counts
+behind it. The panel is live for that feed across the scoreboard's
+reporting-day and category filters.
+
 ## Recover an ingestion job killed mid-batch
 
 1. Record the alert time, feed ID, current checkpoint, and last commit

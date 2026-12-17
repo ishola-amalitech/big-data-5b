@@ -29,6 +29,16 @@ class ReconciliationTotal:
     purchases: int
 
 
+@dataclass(frozen=True)
+class FashionConversion:
+    checked_at: datetime
+    status: str
+    current_carts: int | None
+    current_purchases: int | None
+    baseline_carts: int | None
+    baseline_purchases: int | None
+
+
 def connect() -> Connection[TupleRow]:
     """Take one consistent, read-only snapshot on each dashboard refresh."""
     connection = psycopg.connect(connect_timeout=4, application_name="kloudkart_dashboard")
@@ -92,3 +102,16 @@ def reconciliation_totals(
             ORDER BY category, exclusion_reason
         """, (feed_id, day)).fetchall()
     ]
+
+
+def fashion_conversion(connection: Connection[TupleRow], feed_id: str) -> FashionConversion | None:
+    # A deployment can show the scoreboard before installing the optional
+    # alert migration. Keep that dashboard usable while it is being upgraded.
+    relation = connection.execute("SELECT to_regclass('shopper.fashion_conversion_status')").fetchone()
+    if not relation or relation[0] is None:
+        return None
+    row = connection.execute("""
+        SELECT checked_at, status, current_carts, current_purchases, baseline_carts, baseline_purchases
+        FROM shopper.fashion_conversion_status WHERE feed_id = %s
+    """, (feed_id,)).fetchone()
+    return FashionConversion(*row) if row else None

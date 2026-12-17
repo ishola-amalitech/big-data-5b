@@ -1,6 +1,6 @@
 """Exercise the dashboard using isolated UI fixtures."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -24,6 +24,7 @@ class DashboardTest(unittest.TestCase):
             patch.object(scoreboard, "reporting_days", return_value=[TODAY, YESTERDAY]),
             patch.object(scoreboard, "category_totals", side_effect=self.category_totals),
             patch.object(scoreboard, "reconciliation_totals", side_effect=self.reconciliation_totals),
+            patch.object(scoreboard, "fashion_conversion", return_value=None),
         ):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             self.assertFalse(app.exception)
@@ -45,6 +46,37 @@ class DashboardTest(unittest.TestCase):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
         self.assertFalse(app.exception)
         self.assertIn("waiting for its first publication", app.info[0].value)
+
+    def test_fashion_conversion_shows_drop_recovery_and_expired_checks(self) -> None:
+        now = datetime.now(timezone.utc)
+        with (
+            patch.object(scoreboard, "connect"),
+            patch.object(scoreboard, "publications", return_value=[("fixture", "daily-v1")]),
+            patch.object(scoreboard, "reporting_days", return_value=[TODAY]),
+            patch.object(scoreboard, "category_totals", side_effect=self.category_totals),
+            patch.object(scoreboard, "reconciliation_totals", return_value=[]),
+            patch.object(scoreboard, "fashion_conversion") as conversion,
+        ):
+            conversion.return_value = scoreboard.FashionConversion(now, "drop", 80, 12, 60, 30)
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            self.assertFalse(app.exception)
+            self.assertIn("Fashion conversion dropped", app.error[0].value)
+            self.assertEqual(self.metric_values(app)[3:5], ["15.0%", "50.0%"])
+
+            conversion.return_value = scoreboard.FashionConversion(now, "recovered", 80, 40, 60, 30)
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("Fashion conversion recovered", app.success[0].value)
+
+            conversion.return_value = scoreboard.FashionConversion(now, "paused", None, None, None, None)
+            app.run()
+            self.assertIn("freshness is unconfirmed", app.warning[0].value)
+            self.assertFalse(app.error)
+
+            conversion.return_value = scoreboard.FashionConversion(now - timedelta(minutes=3), "drop", 80, 12, 60, 30)
+            app.run()
+            self.assertIn("has not updated recently", app.warning[0].value)
+            self.assertFalse(app.error)
 
     @staticmethod
     def category_totals(

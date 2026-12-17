@@ -27,7 +27,7 @@ landed-to-queryable freshness.
 | [runbook.md](runbook.md) | Start, stop, health checks, alert response, and incident recovery |
 | [postmortem.md](postmortem.md) | Mid-batch interruption timeline, impact, recovery, and follow-up |
 | [nana_memo.md](nana_memo.md) | One-page fashion sale recommendation and evidence limits |
-| Improvement beyond the brief | Final selection and demonstration deferred |
+| [docs/fashion_conversion_alert.md](docs/fashion_conversion_alert.md) | Fashion conversion-drop alert, operator response, and live evidence |
 
 ## Prerequisites
 
@@ -247,6 +247,9 @@ UTC reporting day, and category. The app checks for new published totals
 every 15 seconds while open and shows the recorded publication time.
 Purchases held for reconciliation appear separately. Start raw ingestion
 and the scoreboard publisher to see new events during a promotion.
+The live Fashion conversion panel shows status, recent and baseline
+ratios, and the last monitor update for the selected feed. Enable it with
+the [conversion alert setup](runbook.md#fashion-conversion-alert).
 
 Run the dashboard UI checks with the optional dependencies installed:
 

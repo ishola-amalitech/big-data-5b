@@ -36,22 +36,30 @@ class MailpitDelivery:
         self, transition: str, feed: str, at: str, pending: int,
         oldest: str | None, wait: float | None,
     ) -> None:
-        message = EmailMessage()
-        message["From"] = "freshness-monitor@kloudkart.test"
-        message["To"] = "pipeline-on-call@kloudkart.test"
         title = "Freshness alert" if transition == "freshness_alert" else "Freshness cleared"
-        message["Subject"] = f"{title} | {feed}"
         wait_text = f"{wait:.1f} seconds" if wait is not None else "none"
         action = (
             "Check whether the oldest file is in the Spark ready folder. Then check ingestion and PostgreSQL."
             if transition == "freshness_alert"
             else "PostgreSQL confirmed there are no overdue files left in the observed backlog."
         )
-        message.set_content(
+        self.enqueue_message(
+            f"{title} | {feed}",
             f"{title}\nFeed: {feed}\nObserved at: {at}\n"
             f"Threshold: {FRESHNESS_LIMIT_SECONDS} seconds\nPending files: {pending}\n"
-            f"Oldest pending file: {oldest or 'none'}\nObserved wait: {wait_text}\n\n{action}\n"
+            f"Oldest pending file: {oldest or 'none'}\nObserved wait: {wait_text}\n\n{action}\n",
         )
+
+    def enqueue_message(
+        self, subject: str, body: str, *,
+        sender: str = "freshness-monitor@kloudkart.test",
+        recipients: str = "pipeline-on-call@kloudkart.test",
+    ) -> None:
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = recipients
+        message["Subject"] = subject
+        message.set_content(body)
         self.pending.append(message)
 
     def flush(self) -> tuple[list[str], bool]:

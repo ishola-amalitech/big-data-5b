@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -12,6 +12,7 @@ import psycopg
 import streamlit as st
 
 from dashboard import scoreboard
+from jobs.conversion_alert import CHECK_INTERVAL_SECONDS
 
 METRICS = ("Views", "Cart additions", "Purchases")
 REASONS = {
@@ -60,6 +61,40 @@ def render_table(label: str, headers: tuple[str, ...], rows: Iterable[tuple[str 
     )
 
 
+def render_fashion_conversion(result: scoreboard.FashionConversion | None) -> None:
+    with st.container(border=True):
+        st.subheader("Live Fashion conversion")
+        if result is None:
+            st.info("Waiting for the Fashion conversion monitor on this feed.")
+            return
+
+        st.caption(f"Last monitor update {format_utc(result.checked_at)} · Applies to the selected feed")
+        if result.status == "paused":
+            st.warning("Conversion check paused while data freshness is unconfirmed.")
+            return
+        if datetime.now(timezone.utc) - result.checked_at > timedelta(seconds=2 * CHECK_INTERVAL_SECONDS):
+            st.warning("The Fashion conversion monitor has not updated recently.")
+            return
+
+        if result.status == "drop":
+            st.error("Fashion conversion dropped. Check the sale discount, checkout errors, and payments.")
+        elif result.status == "recovered":
+            st.success("Fashion conversion recovered.")
+        elif result.status == "insufficient":
+            st.info("There is too little activity to assess a conversion drop.")
+        else:
+            st.caption("No conversion drop in the latest check.")
+
+        windows = (
+            ("Recent 5 minutes", result.current_carts, result.current_purchases),
+            ("Previous 15 minutes", result.baseline_carts, result.baseline_purchases),
+        )
+        for column, (label, carts, purchases) in zip(st.columns(2), windows):
+            column.metric(label, f"{purchases / carts:.1%}" if carts and purchases is not None else "—")
+            if purchases is not None and carts is not None:
+                column.caption(f"{purchases:,} purchases / {carts:,} cart additions")
+
+
 @st.fragment(run_every=15)
 def render_dashboard() -> None:
     try:
@@ -88,6 +123,7 @@ def render_dashboard() -> None:
 
             rows = scoreboard.category_totals(connection, publication, day)
             held = scoreboard.reconciliation_totals(connection, publication[0], day)
+            conversion = scoreboard.fashion_conversion(connection, publication[0])
     except psycopg.errors.UndefinedTable:
         st.error("The scoreboard tables are missing. Apply the event store and scoreboard SQL first.")
         return
@@ -116,6 +152,8 @@ def render_dashboard() -> None:
     )
     for column, label, total in zip(st.columns(3), METRICS, totals):
         column.metric(label, f"{total:,}" if selected_rows else "—", border=True)
+
+    render_fashion_conversion(conversion)
 
     records = [
         {"Category": row.category, "Views": row.views,

@@ -7,11 +7,15 @@ import csv
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 from time import monotonic, sleep
 
 import psycopg
 
+from jobs.conversion_alert import (
+    CHECK_INTERVAL_SECONDS, ConversionSample, feed_is_fresh, measure_fashion, publish_status,
+)
 from jobs.feed_schema import BASE_HEADER, EXPERIMENT_HEADER
 from jobs.freshness_alert import FRESHNESS_LIMIT_SECONDS, FreshnessAlert, MailpitDelivery
 
@@ -46,8 +50,17 @@ def emit(kind: str, **fields: object) -> None:
     print(json.dumps({"kind": kind, **fields}), flush=True)
 
 
+def record_conversion(feed: str, status: str, sample: ConversionSample | None = None) -> None:
+    try:
+        publish_status(feed, status, datetime.now(timezone.utc), sample)
+    except psycopg.Error:
+        # The optional dashboard write must not prevent the Mailpit alert.
+        emit("conversion_status_unavailable", at=utc_now(), feed=feed)
+
+
 def observe(
     source: Path, feed: str, interval: float, seconds: float | None, alert_enabled: bool = False,
+    conversion_enabled: bool = False,
 ) -> None:
     seen: set[str] = set()
     pending: dict[str, Landing] = {}
@@ -59,6 +72,11 @@ def observe(
     database = None
     database_issue = None
     first_scan = True
+    latest_verified_landing: float | None = None
+    active_baseline: Fraction | None = None
+    conversion_skipped = False
+    next_conversion_check = start
+    conversion_mail = MailpitDelivery()
     try:
         while True:
             for path in sorted(source.glob("events_*.csv")):
@@ -128,10 +146,13 @@ def observe(
                             rows=receipts, accepted=accepted,
                             latency_seconds=None if landing.preexisting else round(tick - landing.tick, 3),
                         )
+                        if conversion_enabled and accepted and not landing.preexisting:
+                            latest_verified_landing = max(latest_verified_landing or landing.tick, landing.tick)
                         del pending[file]
+            oldest = min(pending, key=lambda file: pending[file].tick, default=None)
+            tick = monotonic()
+            wait = None if oldest is None else tick - pending[oldest].tick
             if alert_enabled:
-                oldest = min(pending, key=lambda file: pending[file].tick, default=None)
-                wait = None if oldest is None else monotonic() - pending[oldest].tick
                 transition = alert.update(wait, visibility_checked)
                 if transition:
                     at = utc_now()
@@ -148,6 +169,57 @@ def observe(
                 if not delivered and not mailpit_unavailable:
                     emit("mailpit_unavailable", at=utc_now(), feed=feed)
                 mailpit_unavailable = not delivered
+            if conversion_enabled:
+                recent_age = float("inf") if latest_verified_landing is None else tick - latest_verified_landing
+                if database is None or not feed_is_fresh(recent_age, wait, visibility_checked):
+                    if not conversion_skipped:
+                        emit("conversion_skipped", at=utc_now(), feed=feed, reason="freshness_unconfirmed")
+                        record_conversion(feed, "paused")
+                    conversion_skipped = True
+                elif tick >= next_conversion_check:
+                    next_conversion_check = tick + CHECK_INTERVAL_SECONDS
+                    conversion_skipped = False
+                    try:
+                        sample = measure_fashion(database, feed, datetime.now(timezone.utc))
+                    except (psycopg.errors.QueryCanceled, psycopg.OperationalError, psycopg.InterfaceError):
+                        emit("conversion_skipped", at=utc_now(), feed=feed, reason="database_check_failed")
+                        record_conversion(feed, "paused")
+                    else:
+                        elapsed = monotonic() - tick
+                        if feed_is_fresh(recent_age + elapsed, None if wait is None else wait + elapsed, True):
+                            at = utc_now()
+                            emit("conversion_sample", at=at, feed=feed, **sample.evidence())
+                            change = sample.transition(active_baseline)
+                            status = "watching"
+                            if not sample.sufficient:
+                                status = "insufficient"
+                            elif change == "conversion_clear":
+                                status = "recovered"
+                            elif change == "conversion_drop" or active_baseline is not None:
+                                status = "drop"
+                            if change:
+                                title = (
+                                    "Fashion conversion drop" if change == "conversion_drop"
+                                    else "Fashion conversion recovered"
+                                )
+                                conversion_mail.enqueue_message(
+                                    f"{title} | {feed}", sample.message(active_baseline),
+                                    sender="sale-monitor@kloudkart.test",
+                                    recipients="nana@kloudkart.test, pipeline-on-call@kloudkart.test",
+                                )
+                                sent, delivered = conversion_mail.flush()
+                                if delivered:
+                                    active_baseline = sample.baseline_ratio if change == "conversion_drop" else None
+                                    emit(change, at=at, feed=feed, **sample.evidence())
+                                    emit("mailpit_delivered", at=utc_now(), feed=feed, subject=sent[0])
+                                else:
+                                    # Recalculate before retrying a shopper signal.
+                                    conversion_mail.pending.clear()
+                                    emit("conversion_delivery_failed", at=utc_now(), feed=feed)
+                            record_conversion(feed, status, sample)
+                        else:
+                            emit("conversion_skipped", at=utc_now(), feed=feed, reason="freshness_expired_during_check")
+                            record_conversion(feed, "paused")
             first_scan = False
             if seconds is None:
                 sleep(interval)
@@ -180,6 +252,9 @@ def main() -> None:
     duration.add_argument("--seconds", type=float)
     duration.add_argument("--watch", action="store_true")
     parser.add_argument("--alert", action="store_true", help="Send freshness alerts and recovery to Mailpit")
+    parser.add_argument(
+        "--conversion-alert", action="store_true", help="Send live Fashion conversion alerts to Mailpit",
+    )
     args = parser.parse_args()
     seconds = None if args.watch else (60.0 if args.seconds is None else args.seconds)
     valid_interval = 0 < args.interval < float("inf")
@@ -187,7 +262,10 @@ def main() -> None:
         seconds is not None and not args.interval <= seconds < float("inf")
     ):
         parser.error("Use an existing source directory and a positive interval and duration")
-    observe(args.source, args.feed, args.interval, seconds, alert_enabled=args.alert)
+    observe(
+        args.source, args.feed, args.interval, seconds,
+        alert_enabled=args.alert, conversion_enabled=args.conversion_alert,
+    )
 
 
 if __name__ == "__main__":
