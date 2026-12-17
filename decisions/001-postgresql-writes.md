@@ -18,8 +18,9 @@ A standard append through JDBC is simple, but it would need additional SQL
 for matching existing IDs and atomically accounting for each row. Writing
 the raw events and quarantine separately would permit readers to see half
 a committed batch. The chosen approach adds SQL and a driver-side copy,
-and limits each trigger to a configurable number of files. Load tests will
-measure whether the writer and its transaction size meet the target.
+and limits each ingestion trigger to a configurable number of files. The
+[load test](../latency_report.md#spark-load-staircase) measured that writer
+at the configured 32-file limit and a two-second ingestion trigger.
 
 ## Consequences
 

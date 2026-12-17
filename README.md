@@ -26,8 +26,8 @@ landed-to-queryable freshness.
 | [latency_report.md](latency_report.md) | Freshness observation method and measurement evidence |
 | [runbook.md](runbook.md) | Start, stop, health checks, alert response, and incident recovery |
 | [postmortem.md](postmortem.md) | Mid-batch interruption timeline, impact, recovery, and follow-up |
-| Nana’s memo | Planned business recommendation |
-| Improvement beyond the brief | Planned implementation and demonstration |
+| [nana_memo.md](nana_memo.md) | One-page fashion sale recommendation and evidence limits |
+| Improvement beyond the brief | Final selection and demonstration deferred |
 
 ## Prerequisites
 
@@ -71,11 +71,31 @@ landed-to-queryable freshness.
 
 ## Start the stack and feed
 
-Start PostgreSQL and Spark:
+For the default local bind mounts, create the directories before starting
+PostgreSQL and Spark:
 
 ```bash
+mkdir -p landing checkpoints
 docker compose up -d --build
 docker compose ps
+```
+
+Check the Spark container can read the landing directory and write to the
+checkpoints directory:
+
+```bash
+docker compose exec -T spark sh -c 'test -r "$LANDING_DIR" && test -w "$CHECKPOINT_DIR"'
+```
+
+If a new local checkpoint bind mount fails this check on Linux, set the
+directory owner to the container's Spark user and its group to your host
+group. Run this once on the empty checkpoint directory. The set-group-ID
+bit keeps new directories in that group.
+
+```bash
+docker compose exec -T --user root spark sh -c '
+  chown "$(id -u spark):$1" "$CHECKPOINT_DIR" && chmod 2770 "$CHECKPOINT_DIR"
+' setup "$(id -g)"
 ```
 
 Read the generator header before the first run. With the default landing

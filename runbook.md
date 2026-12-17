@@ -8,6 +8,7 @@ database setup, apply the SQL files in the order below. Routine restarts
 use the existing database, feed ID, and checkpoints.
 
 ```bash
+mkdir -p landing checkpoints
 docker compose --profile alerts up -d --wait db spark mailpit
 for migration in jobs/sql/001_event_store.sql jobs/sql/002_scoreboard.sql; do
   docker compose exec -T db sh -c \
@@ -15,6 +16,10 @@ for migration in jobs/sql/001_event_store.sql jobs/sql/002_scoreboard.sql; do
     < "$migration" || break
 done
 ```
+
+For a new local bind mount, check the
+[checkpoint directory permissions](README.md#start-the-stack-and-feed)
+before starting the Spark jobs.
 
 Choose an unused `FEED` for a fresh generator run and set `COHORT` to the
 assigned cohort. Use the same values and paths in each terminal.

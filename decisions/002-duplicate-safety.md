@@ -32,5 +32,7 @@ must investigate such conflicts using their source records.
 A fresh simulator run must get its own feed identifier. Restarts and
 re-uploads use the existing identifier. The integration check verifies
 a failed write rolls back, a retry does not add receipts, and a renamed
-resend does not add an accepted event. The category scoreboard must use
-the unique accepted events when it is added.
+resend does not add an accepted event. The category scoreboard consumes
+the outbox created from unique accepted events. The
+[end-to-end replay](../docs/pipeline_verification.md#stage-4--end-to-end-verification)
+verified that raw and scoreboard counts stayed stable.

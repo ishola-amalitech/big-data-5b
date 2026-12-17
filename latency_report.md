@@ -95,8 +95,9 @@ times. The one-second polling interval governs measurement precision.
 
 **The 30-second target was met in this normal-feed baseline.** The
 recorded margin is larger than the poll interval. This run measured
-ingestion after query startup, including its first data batch. The alert
-and recovery tests will measure behavior during a deliberate interruption.
+ingestion after query startup, including its first data batch. The
+[live alert drill](#live-alert-and-recovery-drill) measured behavior during
+a deliberate interruption.
 The source files and generator, observer, PostgreSQL writer, and resource
 logs are identified by the run ID above.
 

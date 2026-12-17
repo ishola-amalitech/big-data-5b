@@ -57,8 +57,8 @@ recognized header. Local evidence files stay under `work/logs/`.
 All 4,670 IDs found in complete rows in the short run reappeared in the
 longer run. Only 12 of those shared IDs had any identical base payload across
 the two runs. The saved overlap check explains why we isolated the
-generated runs. The replay test will use the generator’s replay option to
-resend existing payloads.
+generated runs. The [replay verification](docs/pipeline_verification.md#stage-4--end-to-end-verification)
+used the generator’s replay option to resend existing payloads.
 
 ## Findings ranked by risk to revenue
 
@@ -109,8 +109,8 @@ Lagos as a city. Reading those as errors would throw away valid activity.
 | Products with corroborated prices from plain GHS rows | 26 / 26 |
 
 Event-time regressions across file sequence show why the job needs an
-event-time policy. A separate arrival-order test will verify how the
-streaming job handles actual out-of-sequence deliveries.
+event-time policy. The [arrival-order test](docs/pipeline_verification.md#stage-4--end-to-end-verification)
+verified how the streaming job handles actual out-of-sequence deliveries.
 
 ## Proposed handling
 
@@ -148,9 +148,10 @@ Parse the supported event-time formats into UTC, including the day-first
 format at minute precision. Place missing or impossible dates in quarantine
 with the specific date reason. File timestamps give an approximate reference
 for event age during this diagnosis. A prior-day purchase belongs to the day
-of the purchase. The streaming milestone will decide how a late arrival is
-included, deferred, or sent for reconciliation. Events with valid older
-timestamps remain eligible in this offline profile.
+of the purchase. The [live cutoff decision](decisions/003-late-data.md)
+specifies when a late arrival updates the scoreboard or goes to
+reconciliation. Events with valid older timestamps remain eligible in this
+offline profile.
 
 The generator labels an integer amount in pesewas as `GHp`. Divide the amount
 by 100 using decimal arithmetic, so 1,250 pesewas becomes GHS 12.50. Plain

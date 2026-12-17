@@ -122,8 +122,9 @@ established the rule immediately before, at, and after noon UTC.
 
 **Finance parity is unverified.** The ten-minute feed covers part of each
 reporting day and has no independent Finance extract for the same day and
-population. Landed-to-queryable freshness remains a Milestone 4 measurement.
-The controlled checks above used the Compose Spark limits of 2 CPUs and 4 GiB.
+population. See the [latency report](../latency_report.md#normal-feed-run)
+for the separate landed-to-queryable measurement. The controlled checks
+above used the Compose Spark limits of 2 CPUs and 4 GiB.
 
 Local reconciliation and fault-injection evidence is under
 `work/logs/stage4-20261216T144625Z*`. To reproduce the controlled arrivals
@@ -137,3 +138,34 @@ docker compose exec -T spark sh -c '
   python3 -
 ' < tests/verify_pipeline.py
 ```
+
+## Fresh submission setup check
+
+On 2026-12-17, run `submission-smoke-20261217T105258Z` started from a
+Git archive of `af5c3d4`, the runtime revision under review. The archive
+contained no local environment file, generated inputs, logs, or
+checkpoints. The isolated Compose project referenced the existing local
+environment file, built the Spark image using cached layers, and created a
+new PostgreSQL volume. Both migrations ran in order. The raw event table
+was empty before starting the supplied `cohort_1` generator. The original
+lab stack was left separate.
+
+The generator ran for 30 seconds with its default interval. All **10
+files** and **851 source rows** were accounted for. PostgreSQL recorded
+**831 accepted + 15 quarantined + 5 repeats**, with 831 distinct raw
+events. The longest observed landing-to-queryable time was **8.059
+seconds**. The scoreboard matched all seven UTC-day/category groups,
+including all **24 purchases**. The permission check also verified that
+Spark could write and the host group could access a local checkpoint
+directory configured with the [documented setup](../README.md#start-the-stack-and-feed).
+
+The ten host tests passed in the archived checkout. The PostgreSQL
+integration verified rollback, retry, and renamed resends. The controlled
+pipeline integration verified out-of-order arrivals, closed-day handling,
+and a scoreboard retry after commit from the same checkpoint.
+
+Reproduce the startup and short feed with the
+[runbook](../runbook.md#start-a-feed), then compare raw receipts and
+published scoreboard totals using its [health checks](../runbook.md#check-health).
+The source log, observer summary, and live and settled snapshots are
+stored locally as `work/logs/submission-smoke-20261217T105258Z*`.
