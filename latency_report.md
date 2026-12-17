@@ -276,6 +276,88 @@ Local evidence is under `landing/<run>-source/` and
 Each summary records exact commands, timestamps, and the end-of-feed
 backlog. The parent run's `-resources.txt` records the container limits.
 
+## Folder reader comparison
+
+The alternative is a single Python process that scans the published ready
+folder. The benchmark used two-second polls and at most 32 files per
+transaction, matching the Spark trigger interval and file limit. It accepts
+the supplied generator's one-line CSV records, uses the same product
+catalogue, and calls the same PostgreSQL writer for identities, raw events,
+receipts, and the scoreboard outbox. Each poll processes available files
+in filename order. On restart it rescans the ready directory. The shared
+writer skips committed file positions, though a large directory would
+increase restart work. The experiment isolates ingestion and outbox writes.
+It leaves scoreboard aggregation to the separate downstream job.
+
+The comparison ran the Python reader in the same Compose service as Spark
+with the same **2 CPUs and 4 GiB** limits and no Spark process running. The
+publisher and independent one-second observer used the same configuration
+as the staircase. The input driver linked the original completed CSVs into
+empty source directories one at a time, preserving their bytes and names.
+It scheduled each delivery using the original file's modification time
+relative to the first file and a fresh monotonic clock. The runs used
+distinct feed IDs so earlier PostgreSQL commits could not satisfy a new
+freshness check. Original Spark observations came from the earlier runs
+on the same hardware. The comparison was sequential.
+
+Use the same publisher and observer commands as the staircase. Start the
+reader after the publisher makes `.catalogue.json` available and start the
+input schedule after the observer and reader are ready.
+
+```bash
+docker compose exec -T -e PYTHONPATH=/opt/kloudkart spark \
+  python3 /opt/kloudkart/jobs/poll_ready_feed.py \
+  --ready "/opt/kloudkart/landing/$FEED-ready" --postgres-feed "$FEED" \
+  --interval 2 --max-files 32
+```
+
+### Observations and row parity
+
+The reader runs took place on 2026-12-17. Their run IDs are
+`load-poller-20261217T075122Z-normal` and
+`load-poller-20261217T075122Z-growth`. They used the original files from
+`normal-freshness-20261216T152752Z` and
+`load-stage2-observer-20261216T161736Z-r85` respectively.
+
+| Input | Writer | Achieved rows/s | Files | Median (s) | P95 (s) | Max (s) | Over 30 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal | Spark | 26.04 | 60 | 2.015 | 3.084 | 8.039 | 0 |
+| Normal | Folder reader | 26.04 | 60 | 1.507 | 2.011 | 2.033 | 0 |
+| Tripled-volume step | Spark | 85.32 | 64 | 2.012 | 7.061 | 9.067 | 0 |
+| Tripled-volume step | Folder reader | 85.32 | 64 | 1.008 | 2.019 | 3.027 | 0 |
+
+Normal traffic ran across a 177.128-second first-to-last write window.
+The tripled-volume step ran across 58.850 seconds for the reader and
+58.850 seconds for Spark, rounded to three decimals. Both readers cleared
+every file, including the first file. The one-second observer cadence limits
+the precision of the individual timings.
+
+PostgreSQL `EXCEPT ALL` comparisons in both directions found zero row
+differences in `raw_events`, `event_receipts`, `event_identity`, and
+`scoreboard_outbox` after excluding feed IDs and write metadata. The
+receipt totals were 4,563 accepted, 131 quarantined, and 24 repeats in the
+normal run and 4,954 accepted, 147 quarantined, and 26 repeats in the
+tripled-volume run. In an isolated retry check using a 106-row file, the
+second write of the same source positions added no receipts. A renamed
+copy added 103 repeat receipts and three quarantine receipts. The raw count
+stayed at 103.
+
+The separate `load-poller-20261217T075122Z-minute-poll` probe used a
+60-second polling interval. One 106-row file landed about two seconds
+after the reader was ready, just after its first scan. It took **58.141
+seconds** to become queryable and missed the target with no other files
+landing. This was a check of the interval proposed in the brief.
+
+The two-second folder reader met the ingestion promise on both samples
+with the same stored outcomes. Longer sustained traffic, reader capacity
+above the tested workloads, and independent scoreboard refresh are still
+unmeasured for this alternative.
+
+The local evidence prefix is `work/logs/load-poller-20261217T075122Z`.
+The `-driver.py` records the delivery schedule, per-run `-summary.json`
+files contain timings and settings, `-resources.txt` records the container
+limits, and `-parity.log` shows the database comparisons and retry check.
+
 ## Freshness alert
 
 The independent observer can run continuously with `--watch --alert`.

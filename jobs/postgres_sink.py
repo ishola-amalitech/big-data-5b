@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import psycopg
 
 if TYPE_CHECKING:
-    from pyspark.sql import DataFrame, Row
+    from pyspark.sql import DataFrame
 
 WRITE_SQL = (Path(__file__).parent / "sql" / "write_event_batch.sql").read_text(encoding="utf-8")
 STAGE_COLUMNS = (
@@ -42,7 +42,7 @@ CREATE TEMP TABLE incoming_events (
 """
 
 
-def store_rows(rows: "Iterable[Row]", feed_id: str) -> dict[str, int]:
+def store_rows(rows: Iterable[Iterable[object]], feed_id: str) -> dict[str, int]:
     """Commit identity, raw events, and delivery outcomes together."""
     with psycopg.connect(connect_timeout=5) as connection, connection.cursor() as cursor:
         # Serialize writes for a feed. Two writers cannot choose different

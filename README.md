@@ -15,6 +15,7 @@ Landed-to-queryable freshness measurements are pending.
 | [.env.example](.env.example) | Local configuration template |
 | [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) | Host Python requirement and locked dependencies |
 | [jobs/publish_feed.py](jobs/publish_feed.py) and [jobs/validate_feed.py](jobs/validate_feed.py) | Completed-file publication and streaming validation |
+| [jobs/poll_ready_feed.py](jobs/poll_ready_feed.py) | Single-process folder reader used in the ingestion benchmark |
 | [jobs/sql/001_event_store.sql](jobs/sql/001_event_store.sql) and [jobs/postgres_sink.py](jobs/postgres_sink.py) | Event-store setup and retry-safe streaming writes |
 | [jobs/sql/002_scoreboard.sql](jobs/sql/002_scoreboard.sql) and [jobs/category_scoreboard.py](jobs/category_scoreboard.py) | Scoreboard schema, daily aggregation, and late-event reconciliation |
 | [jobs/publish_scoreboard_input.py](jobs/publish_scoreboard_input.py) | Durable handoff from accepted raw events to the scoreboard query |
