@@ -52,7 +52,7 @@ ON CONFLICT (feed_id, event_id) DO NOTHING;
 
 CREATE OR REPLACE VIEW shopper.scoreboard_input AS
 SELECT
-    q.sequence_id, r.feed_id, r.event_id, r.event_time, r.event_day, r.category,
+    q.sequence_id, q.feed_id, r.event_id, r.event_time, r.event_day, r.category,
     r.event_type, q.admitted_at,
     CASE
         WHEN r.event_time > q.admitted_at THEN 'future_event_time'
@@ -61,7 +61,14 @@ SELECT
         ) + interval '12 hours' THEN 'closed_reporting_day'
     END AS exclusion_reason
 FROM shopper.scoreboard_outbox AS q
-JOIN shopper.raw_events AS r USING (feed_id, event_id);
+-- One outbox row references one raw event. Use its composite primary key
+-- so a feed-scoped query cannot pick a join that rescans the whole feed.
+JOIN LATERAL (
+    SELECT event_id, event_time, event_day, category, event_type
+    FROM shopper.raw_events
+    WHERE (feed_id, event_id) = (q.feed_id, q.event_id)
+    LIMIT 1
+) AS r ON true;
 
 CREATE OR REPLACE VIEW shopper.scoreboard_reconciliation AS
 SELECT feed_id, event_id, event_time, event_day, category, event_type, admitted_at, exclusion_reason

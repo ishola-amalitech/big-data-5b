@@ -59,6 +59,10 @@ selected in the scoreboard. The panel refreshes with the scoreboard
 every 15 seconds while open. Applying the conversion migration creates
 the status table, and the dashboard connection stays read-only.
 
+For an existing database, reapply `jobs/sql/002_scoreboard.sql` before
+the conversion migration to pick up the feed-scoped reconciliation
+lookup. Apply the migration during setup or a quiet period.
+
 ## Rehearsal method
 
 Use an isolated feed and the normal Spark ingestion job. Deliver
